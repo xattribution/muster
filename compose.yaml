@@ -11,6 +11,7 @@ services:
       - "${PORT:-39417}:39417"        # web UI and the phone channel; keep it on your LAN
     environment:
       TZ: ${TZ:-UTC}
+      MUSTER_LAN_URL: ${MUSTER_LAN_URL:-}   # how phones and new hosts reach Muster; install.sh fills it in
     volumes:
       - ./state:/state                # database, keys, certificate, collector key, Tailscale and bridge identities
       - ./backups:/backups            # database copies; point this at the NAS in compose.override.yaml

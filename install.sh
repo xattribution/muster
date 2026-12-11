@@ -19,6 +19,14 @@ running() { [ -n "$(docker ps -q -f name='^muster$')" ]; }
 healthy() { docker exec muster muster healthcheck >/dev/null 2>&1; }
 wait_healthy() { for _ in $(seq 1 30); do healthy && return 0; sleep 2; done; return 1; }
 backup_to() { docker exec muster muster backup "/backups/$1"; }
+# lan_default records the address phones and new hosts use to reach Muster, once
+lan_default() {
+  [ -n "$(get_env MUSTER_LAN_URL)" ] && return 0
+  ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+  [ -n "$ip" ] && set_env MUSTER_LAN_URL "https://$ip:$(get_env PORT)"
+  return 0
+}
+
 # set_env KEY VALUE writes KEY=VALUE into .env, or removes KEY when VALUE is empty
 set_env() {
   grep -v "^$1=" "$DIR/.env" > "$DIR/.env.tmp" || true
@@ -66,6 +74,7 @@ TZ=$(cat /etc/timezone 2>/dev/null || echo UTC)
 EOF
       chmod 600 "$DIR/.env"
     fi
+    lan_default
     chown -R "$OWNER": "$DIR"
     pull_image && compose up -d
     ip=$(hostname -I 2>/dev/null | awk '{print $1}')
@@ -83,6 +92,7 @@ EOF
       backup_to "$f" && echo "Backed up first: $DIR/backups/$f"
     fi
     take_file compose.yaml
+    lan_default
     # A version pins that image (going back is an update to the older version); "latest" unpins.
     case "$want" in
       "") ;;
