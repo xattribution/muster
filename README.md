@@ -33,13 +33,7 @@ To keep your own changes, such as a backup folder on the NAS, put them in `~/mus
 
 ## 2. Tailscale (optional)
 
-To give the Muster container its own place on your tailnet, make an auth key in the Tailscale admin console and run:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xattribution/muster/main/install.sh | sudo bash -s -- tailscale tskey-auth-XXXX
-```
-
-Muster then answers at `https://muster:39417` from any device on your tailnet, and on the LAN port as before. `tailscale off` takes it back off the tailnet.
+Tailscale is built into Muster, so there is nothing else to install. Open **Settings → Remote access → Tailscale** and either open the sign-in link it shows on any device signed in to your tailnet, or paste an auth key. Muster joins as `muster` and answers at `https://muster.<your-tailnet>.ts.net`, with a certificate browsers trust if HTTPS is on for your tailnet. It keeps answering on the LAN port unless you turn that off. **Sign out** takes it off the tailnet.
 
 ## 3. Android app
 

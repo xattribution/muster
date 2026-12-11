@@ -12,7 +12,7 @@ services:
     environment:
       TZ: ${TZ:-UTC}
     volumes:
-      - ./state:/state                # database, keys, certificate, collector key, tether identity
+      - ./state:/state                # database, keys, certificate, collector key, Tailscale and bridge identities
       - ./backups:/backups            # database copies; point this at the NAS in compose.override.yaml
     healthcheck:
       test: ["CMD", "muster", "healthcheck"]

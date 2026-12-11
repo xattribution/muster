@@ -17,5 +17,6 @@ Muster is a single-pane management system for Jared's homelab: one posture numbe
 - Posture changes only when a window ends or a fix lands. Anything that makes it move on drift, alerts or a machine switching off is a bug (DESIGN.md section 6).
 - Actions come only from the catalog, with a safety net first and a health check after (DESIGN.md section 8).
 - Each color has one meaning and every color is a token (UI.md section 2).
-- Keep `install.sh`, `compose.yaml` and `compose.tailscale.yaml` working together: check with `bash -n install.sh`, `shellcheck install.sh` and `docker compose config` (with and without `COMPOSE_FILE=compose.yaml:compose.tailscale.yaml`).
+- Muster ships as one container. Tailscale is built in with tsnet and set up in the UI; never add a sidecar container.
+- Keep `install.sh` and `compose.yaml` working together: check with `bash -n install.sh`, `shellcheck install.sh` and `docker compose config`.
 - When behavior changes, update DESIGN.md or UI.md in the same commit.

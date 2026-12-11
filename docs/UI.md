@@ -48,7 +48,7 @@ All colors are CSS custom properties on the root, with a `[data-theme="light"]` 
 | Buttons | fully rounded (pill) |
 | App bottom sheet | 28 px on the top corners |
 
-Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 20 px inside a section, 32 px between rows of sections. Section titles sit above their section, outside it.
+Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 20 px inside a section, 32 px between rows of sections. Section titles sit above their section, outside it. Settings switches are iOS-style: green when on, gray when off, with any explanation behind an (i) button.
 
 ## 4. Type
 
@@ -78,6 +78,7 @@ Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 
 | Changes | Updates per week, how updates run, history with rollback buttons |
 | Backups | Protection table, backup storage, snapshots with roll back |
 | Policy | Fix window table (tinted by urgency), asset credit, clock, weights, exposure sources |
+| Settings | Side list of setting groups with a solid selected item. Remote access holds Tailscale (status tag, machine name, tailnet address, key expiry, switches, first-time sign-in link with a QR code) and the phone bridge (switch, paired phones, pairing code) |
 
 ## 7. Breakpoints and the Fold
 

@@ -2,7 +2,7 @@
 # Muster installer for any Docker host.
 #   curl -fsSL https://raw.githubusercontent.com/xattribution/muster/main/install.sh | sudo bash -s -- install
 # Commands: install | update [version] | up | down | cleanup | backup | restore <file> |
-#           tailscale <auth-key> | tailscale off | status | logs | uninstall
+#           status | logs | uninstall
 set -euo pipefail
 
 REPO_RAW="${MUSTER_REPO_RAW:-https://raw.githubusercontent.com/xattribution/muster/main}"
@@ -50,7 +50,6 @@ case "$cmd" in
     command -v docker >/dev/null || { echo "Docker is not installed."; exit 1; }
     mkdir -p "$DIR/state" "$DIR/backups"
     take_file compose.yaml
-    take_file compose.tailscale.yaml
     if [ ! -f "$DIR/.env" ]; then
       cat > "$DIR/.env" <<EOF
 PORT=39417
@@ -77,7 +76,6 @@ EOF
       backup_to "$f" && echo "Backed up first: $DIR/backups/$f"
     fi
     take_file compose.yaml
-    take_file compose.tailscale.yaml
     # A version pins that image (going back is an update to the older version); "latest" unpins.
     case "$want" in
       "") ;;
@@ -115,13 +113,13 @@ EOF
     # Removes Muster images no container uses, leftover files from updates, and all but the
     # newest $KEEP_BACKUPS backups. state/ is never touched.
     need_root; need_install
-    in_use=$(docker inspect --format '{{.Image}}' muster muster-tailscale 2>/dev/null || true)
+    in_use=$(docker inspect --format '{{.Image}}' muster 2>/dev/null || true)
     removed=0
     for img in $(docker images --format '{{.ID}}' ghcr.io/xattribution/muster | sort -u); do
       case "$in_use" in *"$img"*) continue ;; esac
       docker rmi "$img" >/dev/null 2>&1 && removed=$((removed + 1)) || true
     done
-    rm -f "$DIR/compose.yaml.new" "$DIR/compose.tailscale.yaml.new" "$DIR/.env.tmp"
+    rm -f "$DIR/compose.yaml.new" "$DIR/.env.tmp"
     old=$(ls -1t "$DIR"/backups/muster-*.db 2>/dev/null | tail -n +"$((KEEP_BACKUPS + 1))" || true)
     n=0; for f in $old; do rm -f "$f"; n=$((n + 1)); done
     echo "Removed $removed unused image(s) and $n old backup(s). Kept the newest $KEEP_BACKUPS backups."
@@ -145,26 +143,6 @@ EOF
     echo "Restored from $f. The previous database is at $DIR/state/muster.db.before-restore."
     ;;
 
-  tailscale)
-    need_root; need_install
-    arg="${2:-}"
-    if [ "$arg" = "off" ]; then
-      compose down
-      set_env COMPOSE_FILE ""
-      compose up -d
-      echo "Muster is off the tailnet. Its tailnet identity stays in $DIR/tailscale; delete that folder to forget it."
-    elif [ -n "$arg" ]; then
-      set_env TS_AUTHKEY "$arg"
-      [ -n "$(get_env TS_HOSTNAME)" ] || set_env TS_HOSTNAME muster
-      set_env COMPOSE_FILE "compose.yaml:compose.tailscale.yaml"
-      mkdir -p "$DIR/tailscale" && chown "$OWNER": "$DIR/tailscale"
-      compose down && compose up -d
-      echo "Muster joined your tailnet as $(get_env TS_HOSTNAME). Open https://$(get_env TS_HOSTNAME):$(get_env PORT) from any tailnet device."
-    else
-      echo "Usage: tailscale <auth-key>   or   tailscale off"; exit 1
-    fi
-    ;;
-
   status)
     need_install
     compose ps
@@ -184,6 +162,6 @@ EOF
     ;;
 
   *)
-    sed -n '2,5p' "$0" 2>/dev/null || echo "Commands: install | update [version] | up | down | cleanup | backup | restore <file> | tailscale <auth-key>|off | status | logs | uninstall"
+    sed -n '2,5p' "$0" 2>/dev/null || echo "Commands: install | update [version] | up | down | cleanup | backup | restore <file> | status | logs | uninstall"
     ;;
 esac

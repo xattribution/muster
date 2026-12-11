@@ -23,7 +23,7 @@ The concept comes from [brundles55/patch-watch](https://github.com/brundles55/pa
 Design stage. No application code exists yet. What exists:
 
 - The design canvas, with every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1>
-- This file, [UI.md](UI.md), the README (written as the finished user guide), `compose.yaml`, `compose.tailscale.yaml` and `install.sh` (validated with `bash -n`, shellcheck and `docker compose config`).
+- This file, [UI.md](UI.md), the README (written as the finished user guide), `compose.yaml` and `install.sh` (validated with `bash -n`, shellcheck and `docker compose config`).
 
 ## 3. Project conventions
 
@@ -41,6 +41,7 @@ Design stage. No application code exists yet. What exists:
 | Web UI | Server-rendered HTML with small vanilla JS modules, no build step | Fast on a phone over the bridge, nothing to keep patched |
 | Phone app | Native Android (Kotlin, Jetpack Compose), adaptive layouts | Burrow's `android/shared` channel client is reused as is |
 | Off-network | Burrow's device channel plus a tethersys bridge (section 11) | No open ports, end-to-end encrypted, already proven in Burrow |
+| Tailscale | Built in with `tailscale.com/tsnet`, set up in the web UI (section 11a) | One container: no sidecar, no TUN device, no extra capabilities |
 | Collection | Pull from APIs and over SSH; no agents (section 5) | The lab is hypervisors, a NAS appliance, containers and network gear |
 
 **Scheduler.** The official **muster** runs daily at 06:00 local time and records the posture number. Collectors also run on their own intervals (section 5). New flaw data is matched every night, and every finding is re-matched against all inventory every week, so a machine that changed is checked against older flaws too.
@@ -60,7 +61,7 @@ Design stage. No application code exists yet. What exists:
 | `changes` | Every version change Muster saw, whoever made it, with old and new values and a rollback method |
 | `backups` | Backup and snapshot jobs per asset, last good run, target, retention |
 | `devices` | Paired phones (Burrow's schema) |
-| `settings` | Policy windows, weights, muster time, silence limit, connector configs (secrets sealed) |
+| `settings` | Policy windows, weights, muster time, silence limit, connector configs (secrets sealed), Tailscale options |
 
 ## 5. Collection
 
@@ -184,13 +185,23 @@ Muster uses the same system as Burrow (`xattribution/burrow`), so the phone keep
 
 **Muster's allowlist** for the channel: read everything, plus the action catalog. Policy, connectors, users and devices are managed only in the web UI. Dangerous actions from the phone need the typed name and the biometric prompt.
 
-**Tailscale** is a separate, optional transport for the web UI (section 12). Muster never configures Tailscale Serve or Funnel.
+## 11a. Tailscale, built in
+
+Muster is one self-contained app. Tailscale runs inside the Muster process through Tailscale's Go library, `tailscale.com/tsnet`, so the container needs no sidecar, no `/dev/net/tun` and no added capabilities.
+
+- **Setup in the UI.** Settings → Remote access → Tailscale. Until it is connected, the page shows the sign-in link (and a QR code of it) that tsnet reports, or takes an auth key. It finishes joining by itself once approved. Sign out logs the node out and deletes its key.
+- **State.** The node's identity lives in `state/tailscale` (mode 0700). Backups include it only as an option, because restoring it on a second server would duplicate the machine.
+- **Listening.** Muster serves the same handler on the tailnet listener as on the LAN listener. With "Use a Tailscale HTTPS certificate" on, it uses `ListenTLS`, so browsers trust `https://muster.<tailnet>.ts.net` with no warning; otherwise it serves its own certificate, pinned by the app.
+- **Options.** Machine name (default `muster`), keep answering on the LAN port (default on), and run collectors through Tailscale, which dials hosts at their tailnet addresses through the tsnet dialer instead of public ones.
+- **Not used:** Tailscale Serve, Funnel and exit nodes. Muster never changes tailnet settings or ACLs.
+- **Remote phone access** still goes through the device channel and the bridge (section 11). Tailscale is an extra way in for the web UI and for collectors; the app works with or without it.
+- Check the tsnet API against the version pinned in `go.mod` when building this; the names above match tsnet as of late 2026.
 
 ## 12. Deployment
 
 - **Image:** `ghcr.io/xattribution/muster`, multi-arch (amd64, arm64), tagged `latest`, semver and `sha-<commit>`. The healthcheck is `muster healthcheck`.
-- **install.sh:** `install`, `update [version]`, `up`, `down`, `cleanup`, `backup`, `restore <file>`, `tailscale <auth-key>|off`, `status`, `logs`, `uninstall`. It keeps edits to `compose.yaml` by writing `compose.yaml.new` instead, and points users to `compose.override.yaml`.
-- **Tailscale overlay:** `compose.tailscale.yaml` adds a `tailscale` container in userspace mode, and Muster joins its network (`network_mode: service:tailscale`). The LAN port moves to that container. `install.sh tailscale` writes `COMPOSE_FILE` and `TS_AUTHKEY` into `.env`.
+- **One container.** The image holds the `muster` binary (with Tailscale built in) and the `muster-tether` bridge binary that it starts and supervises, as Burrow does.
+- **install.sh:** `install`, `update [version]`, `up`, `down`, `cleanup`, `backup`, `restore <file>`, `status`, `logs`, `uninstall`. It keeps edits to `compose.yaml` by writing `compose.yaml.new` instead, and points users to `compose.override.yaml`.
 - **Secrets:** connector secrets are sealed with a key in `state/` (mode 0600). `.env` is mode 0600. Agent and collector keys never leave `state/`.
 
 ## 13. Phone app
