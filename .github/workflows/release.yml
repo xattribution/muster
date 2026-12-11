@@ -8,16 +8,89 @@ permissions:
   contents: read
   packages: write
 jobs:
-  test:
+  # tethersys, for Reach from anywhere: the bridge that runs next to Muster and the
+  # app's library (Android ABIs, a host copy for the JVM tests), both at the
+  # revision pinned in tether/Cargo.toml.
+  native:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android,x86_64-linux-android" }
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-ndk }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            tether
+            android/tether/build/tethersys
+      - name: Bridge
+        working-directory: tether
+        run: cargo build --release --locked
+      - name: App library
+        env: { TETHERSYS_SRC: android/tether/build/tethersys }
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          android/tether/build.sh
+      - name: The committed bindings match the pinned revision
+        run: git diff --exit-code android/app/src/main/kotlin/uniffi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native
+          path: |
+            tether/target/release/muster-tether
+            android/app/src/main/jniLibs
+            android/tether/build/host
+          retention-days: 7
+
+  test:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: native }
+      - run: chmod +x tether/target/release/muster-tether
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test ./...
+      - name: Test, with the real bridge
+        env: { MUSTER_TEST_TETHER_BIN: "${{ github.workspace }}/tether/target/release/muster-tether" }
+        run: go test ./...
       - run: bash -n install.sh scripts/muster-report
+
+  # The phone app: the shared core against the real server, the app against a
+  # server with demo data at the Fold's cover and unfolded sizes (screenshots
+  # uploaded), lint, and a debug APK.
+  android:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: native }
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+      - name: Test, lint and build
+        working-directory: android
+        run: ./gradlew --no-daemon :shared:jvmTest :app:recordRoborazziDebug :app:lintDebug :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/roborazzi
+            android/app/build/reports
+          retention-days: 14
+
   image:
     needs: test
     if: github.event_name == 'push'

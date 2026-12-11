@@ -1,9 +1,10 @@
 // Copy buttons: data-copy names the element whose text is copied.
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-copy]");
+  const b = e.target.closest("[data-copy],[data-copy-value]");
   if (!b) return;
-  const el = document.getElementById(b.dataset.copy);
-  if (el && navigator.clipboard) navigator.clipboard.writeText(el.textContent).then(() => { b.textContent = "Copied"; });
+  const el = document.getElementById(b.dataset.copy || b.dataset.copyValue);
+  const text = el && (b.dataset.copyValue ? el.value : el.textContent);
+  if (text && navigator.clipboard) navigator.clipboard.writeText(text).then(() => { b.textContent = "Copied"; });
 });
 
 // While a pairing code is shown, check every two seconds whether a phone used it.

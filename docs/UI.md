@@ -95,7 +95,7 @@ Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 
 
 ## 8. Phone app patterns
 
-- **Cover:** large title, a line under it for connection state, content in rounded sections, a bottom navigation bar (Home, Assets, Backups, Review, Policy) with a solid accent pill on the current destination, and a count badge on Review.
+- **Cover:** large title, a line under it for connection state, content in rounded sections, a bottom navigation bar (Home, Glance, Assets, Review, Settings; Backups joins with milestone 2) with a solid accent pill on the current destination, and a count badge on Review.
 - **Unfolded:** navigation rail on the left, list grouped by urgency in the middle with a solid gray selected row, detail on the right with the main action at the bottom.
 - **Rows:** swipe left to reveal the row's main action. Tap opens detail.
 - **Confirmations:** modal bottom sheet with a drag handle, what will go down, a typed-name field, Cancel and the action side by side.

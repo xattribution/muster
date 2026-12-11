@@ -103,7 +103,9 @@
 <img src="{{$d.Pair.QR}}" alt="Pairing code" width="240" height="240" style="border-radius: 12px; background: #fff">
 <div class="grow" style="display: flex; flex-direction: column; gap: 8px; min-width: 220px">
 <span class="b">Scan with the Muster app</span>
-<span class="small muted" data-pair-status>Works once, for 10 minutes. Home address {{$d.Pair.LAN}}</span>
+<span class="small muted" data-pair-status>Works once, for 10 minutes.</span>
+<input class="id small" id="pairlink" readonly value="{{$d.Pair.Link}}" aria-label="Pairing link">
+<button class="btn" type="button" data-copy-value="pairlink" style="align-self: flex-start">Copy link</button>
 </div></div>{{end}}
 {{if not $d.Devices}}<div class="empty">No phones paired.</div>{{end}}
 {{range $d.Devices}}<div class="line"><span class="grow"><span class="b">{{.Name}}</span> <span class="small faint">{{.Model}}{{if .LastSeen}}, seen {{ago .LastSeen}}{{if eq .LastVia "tether"}} from anywhere{{end}}{{end}}</span></span>

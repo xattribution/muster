@@ -1,0 +1,15 @@
+package io.github.xattribution.muster
+
+import android.app.Application
+import android.os.Build
+import io.github.xattribution.muster.data.Connection
+import io.github.xattribution.muster.data.DeviceStore
+import io.github.xattribution.muster.data.KeyWrapper
+import io.github.xattribution.muster.data.Tether
+
+/** The app's long-lived pieces, made once per process. */
+class AppGraph(val app: Application, keyWrapper: (String) -> KeyWrapper) {
+    val device = DeviceStore(app, keyWrapper("muster-device-key"))
+    val tether = Tether(app.filesDir.resolve("tether"), { device.current?.info?.deviceName?.ifBlank { null } ?: Build.MODEL })
+    val connection = Connection(app, device, tether)
+}

@@ -41,7 +41,11 @@ Planned: built into Muster and set up in the app.
 
 ## 3. Android app
 
-Planned.
+1. Download the latest `muster-*.apk` on your phone and open it to install.
+2. In Muster on the web, open **Settings → Phones → Show code**.
+3. In the app, tap **Scan the code** and then **Pair**.
+
+To reach Muster away from home without opening a port, turn on **Reach from anywhere** under Settings → Phones.
 
 ## 4. iPhone
 

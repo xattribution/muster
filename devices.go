@@ -132,6 +132,9 @@ func (a *App) lanURL(r *http.Request) string {
 	if v := a.st.get("lan_url"); v != "" {
 		return v
 	}
+	if v := strings.TrimSpace(a.cfg.LANURL); v != "" {
+		return strings.TrimRight(v, "/")
+	}
 	if r == nil {
 		return ""
 	}

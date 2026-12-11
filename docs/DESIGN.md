@@ -29,7 +29,8 @@ The design canvas has every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd
 | 1c | Agent access: one tool catalog (`ops.go`) served as a REST API, an MCP server over HTTP and stdio, and `muster call`; API tokens (read or full) in Settings and `muster token` (section 5b) | Built |
 | 2 | Action catalog with safety nets and health checks, Changes page with rollback, Backups page with snapshot and backup actions | Next |
 | 3 | Tailscale built in (tsnet), UniFi, Home Assistant, NPM, Cloudflare and Tailscale collectors, exposure-based tiers, OSV and Debian/Ubuntu tracker matching, KEV, Trivy image scans | Planned |
-| 4 | Burrow's device channel and the tethersys bridge, the Android app | Planned |
+| 4 | Burrow's device channel and the tethersys bridge (section 11), the Android app (section 13) | Built |
+| 5 | Console: built-in, agentless remote access to every asset (terminal, desktop, snapshot), embedded or popped out, on the web and in the app (section 11b) | Planned |
 
 **Severity in milestone 1.** Until flaw matching lands (milestone 3), severities come from the update itself: a package from a `-security` origin is high, other package updates are low, a reboot for a newer kernel is high, any other pending reboot is hygiene, a TrueNAS release or app update is medium, and a backup or replication past its target is hygiene. A backup finding opens when the backup passes its target and goes overdue after the hygiene window.
 
@@ -222,9 +223,11 @@ Muster uses the same system as Burrow (`xattribution/burrow`), so the phone keep
 1. **Pairing.** The web UI shows a one-time code (10 minutes) as a QR code. The app and server run ML-KEM-768 plus X25519, and both derive a device key. Nothing reusable is ever sent.
 2. **Channel.** Every request goes over `POST /api/d` with a per-session key, sealed in AES-256-GCM segments, with replay protection. Inside, it runs as the device's user through an allowlist of handlers.
 3. **Addresses.** On Wi-Fi the app tries the home address first; elsewhere it tries the bridge. It trusts Muster's self-signed certificate only by its pin.
-4. **Bridge.** `muster-tether serve` is a tethersys node (relays, DNS, DHT, mDNS) that forwards to one loopback listener in Muster. It is off by default and turned on under Settings → Remote access. Phones get a one-use invite through the channel. Removing a phone cuts it off at once, even on an open connection.
+4. **Bridge.** `muster-tether serve` is a tethersys node (relays, DNS, DHT, mDNS) that forwards to one loopback listener in Muster, which serves the channel and nothing else. It is off by default and turned on under Settings → Phones → Reach from anywhere. Phones get a one-use invite through the channel. Removing a phone cuts it off at once, even on an open connection.
 
-**Muster's allowlist** for the channel: read everything, plus the action catalog. Policy, connectors, users and devices are managed only in the web UI. Dangerous actions from the phone need the typed name and the biometric prompt.
+**Inside the channel** (`deviceRoutes`): the tool catalog with full access (`/api/v1`), and the phone's own `/api/device/me`, `update`, `unpair` and `tether`. Policy, connections, tokens and phones are managed only in the web UI.
+
+**Built:** `devchan.go` (copied, labels `muster-v1 ...`), `devices.go` (cut down to one owner; the device key is sealed in the database), `tether.go`, `tether/` (`muster-tether`), pairing and the phone list under Settings → Phones. `MUSTER_LAN_URL` sets the home address phones use when the browser's address isn't usable (localhost, a proxy). Tests: `devices_test.go` (Go reference client, replay, removal, keys sealed at rest), `tether_test.go` (the real bridge with `MUSTER_TEST_TETHER_BIN`), and `android/shared`'s interop tests against the real server.
 
 ## 11a. Tailscale, built in
 
@@ -238,6 +241,40 @@ Muster is one self-contained app. Tailscale runs inside the Muster process throu
 - **Remote phone access** still goes through the device channel and the bridge (section 11). Tailscale is an extra way in for the web UI and for collectors; the app works with or without it.
 - Check the tsnet API against the version pinned in `go.mod` when building this; the names above match tsnet as of late 2026.
 
+## 11b. Console (milestone 5, planned)
+
+Remote access to every asset, built into Muster like Guacamole or RustDesk but without their parts showing: one click from an asset opens a live terminal or desktop, interactive or view-only, in a resizable pane beside the asset or popped out into its own window. Everything runs inside the one container and needs nothing installed on the hosts. The owner never types a password or copies a key to get a session.
+
+**Agentless, by the shortest path each asset already offers:**
+
+| Asset | Terminal | Desktop |
+|---|---|---|
+| Proxmox VMs and containers | Proxmox `termproxy` through the API token | Proxmox `vncproxy` (the VM's virtual screen, so it works before boot, in the BIOS and with no network in the guest) |
+| Linux hosts | SSH from Muster's own Go client | A VNC or RDP server on the host, bound to localhost and reached through the SSH connection; Muster turns one on when it isn't there (below) |
+| Proxmox nodes, TrueNAS | SSH; the TrueNAS shell through its API | Not needed |
+| Windows (later) | OpenSSH | RDP, enabled through WinRM or OpenSSH on first use |
+
+**Credentials Muster handles itself:**
+- **SSH certificates, not passwords or standing keys.** Muster runs a small SSH certificate authority. The one-time host setup (section 5) gains an optional line that trusts Muster's CA (`TrustedUserCAKeys`) for named accounts. Each session gets a certificate valid for five minutes, for that one account, signed when the session opens. Nothing reusable sits on the host or in the browser, and removing the CA line revokes everything.
+- **Proxmox:** the connection's token gains the `VM.Console` privilege (and `Sys.Console` for node shells) when the owner turns the Console on; Muster asks for it during setup and says what it adds.
+- **Turning a desktop on:** when a host has no VNC or RDP server, Muster offers one click that installs and starts the right one for the host (wayvnc or gnome-remote-desktop for Wayland, x11vnc or xrdp for X11, decided from what the report says is running), bound to 127.0.0.1 only, through a fixed, reviewed script run with the session certificate and sudo. It is recorded in Changes, so it can be rolled back (stopped and removed) like any other change.
+
+**In the container, one process:** SSH and the terminal protocol in Go (`golang.org/x/crypto/ssh`), VNC (RFB) proxied in Go and drawn in the browser on a canvas, RDP decoded in the browser by IronRDP's WebAssembly client with Muster acting as its gateway (RDCleanPath), so no guacd, no Java and no second container. The terminal in the browser is a small canvas terminal served from `web/static`.
+
+**Sessions:**
+- Started from an asset (a Console button and a live thumbnail), from Glance, or from the app. Each opens in an embedded pane that resizes with the window and can be popped out (a separate window on the same signed-in session) or made full screen; the remote screen follows the pane size where the protocol allows (RDP and newer VNC servers), and scales otherwise.
+- **Snapshot mode:** a refreshing still of the screen (or the last lines of the terminal) for looking without touching; one click switches to interactive.
+- **One controller, many viewers:** a second window on the same asset joins view-only until it asks for control.
+- **Timeouts:** idle sessions warn at 13 minutes and close at 15; every session has a hard limit (8 hours); closing the last window ends it after a short grace period so a reload reconnects instead of starting over. Sessions survive a dropped network for 60 seconds.
+- **Settings → Console** lists open sessions with who, where, since when and from which device, and ends any of them.
+- **Audit:** every session's start, end, account, asset and client goes to the change history. Recording (terminal transcript or screen video) is off by default and can be turned on per asset.
+- **Clipboard and files:** clipboard sync both ways, and files dropped on a terminal or desktop go over SFTP to the account's home folder.
+- **Security:** sessions ride Muster's own TLS listener (and the device channel on the phone); hosts never open a new port to the network; tokens for a session are bound to the signed-in browser session and die with it; the CA key is sealed like other secrets.
+
+**In the app:** the same sessions over the encrypted device channel, which gains a streaming mode (a long-lived, full-duplex sealed stream) for this. Terminal with a key bar for Esc, Ctrl, Tab and arrows; desktop with pinch to zoom and a trackpad mode; on the unfolded Fold the session takes the detail pane, or the whole screen.
+
+**Tools:** `console_open` (returns a URL for a pop-out session), `console_sessions`, `console_end`, and `console_snapshot` (a PNG of the screen), so an agent can look at a machine's screen and the owner can hand it a session.
+
 ## 12. Deployment
 
 - **Image:** `ghcr.io/xattribution/muster`, multi-arch (amd64, arm64), tagged `latest`, semver and `sha-<commit>`. The healthcheck is `muster healthcheck`.
@@ -245,9 +282,17 @@ Muster is one self-contained app. Tailscale runs inside the Muster process throu
 - **install.sh:** `install`, `update [version]`, `up`, `down`, `cleanup`, `backup`, `restore <file>`, `status`, `logs`, `uninstall`. It keeps edits to `compose.yaml` by writing `compose.yaml.new` instead, and points users to `compose.override.yaml`.
 - **Secrets:** connector secrets are sealed with a key in `state/` (mode 0600). `.env` is mode 0600. Agent and collector keys never leave `state/`.
 
-## 13. Phone app
+## 13. Phone app (`android/`)
 
-- **Cover screen:** large title, posture card, "Needs you" list with swipe actions, "Coming up", and a bottom navigation bar: Home, Assets, Backups, Review, Policy.
+Built from Burrow's Android app: `android/shared` holds the channel client (`Channel.kt`, `Protocol.kt`, `Crypto`, the OkHttp transport, copied with `muster-v1` labels) and `MusterApi.kt`, the tool catalog's shapes. `android/app` holds pairing (QR scan or pasted link), the Keystore-sealed device key, the tethersys client (`Tether.kt`, the native library from `android/tether/build.sh`) and the screens in Jetpack Compose with Material 3 and Muster's own tokens (`ui/theme/Theme.kt`).
+
+- **Destinations:** Home (posture card, Needs you, Coming up), Glance (one row per host with CPU, memory and disk meters, sessions, failed services, what each host serves), Assets (grouped by state; detail with findings, host, containers, listening ports, sessions, Proxmox guest, wiki, and the asset's tier, maintenance and counting), Review, Settings (connections with Run, how the phone reaches Muster, Reach from anywhere, remove this phone). Backups and Changes join with milestone 2.
+- **Window sizes:** a bottom bar on the cover screen, a rail when unfolded, and Assets as list and detail side by side when there is room (`NavigableListDetailPaneScaffold`).
+- **Changes from the phone:** accept risk (reason and days) and maintenance open bottom sheets; tier is a segmented control; every change is a tool call, so the phone can do exactly what the catalog allows.
+- **Tests:** `android/shared` interop tests run the Kotlin client against the real Go server; `UiTest` runs the app under Robolectric against a server seeded with the demo data at the cover and unfolded sizes and saves screenshots (`:app:recordRoborazziDebug`).
+- **Releases:** the release APK is R8-shrunk, carries the arm64 tethersys library, and is signed with Muster's release key (`ANDROID_KEYSTORE_FILE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`). The key is kept on the docker VM in `~/muster-signing`; every release must use it, or phones can't update over the old version.
+
+- **Cover screen:** large title, posture card, "Needs you", "Coming up", and a bottom navigation bar: Home, Glance, Assets, Review, Settings.
 - **Unfolded:** navigation rail, findings grouped by urgency (overdue, due in 72 h, open), and the selected item's detail beside it. The main action sits at the bottom.
 - **Confirmations:** bottom sheets that list what goes down, ask for the typed name, and put the red button next to Cancel.
 - **Connection state:** a small line under the title says how the phone is connected (home, or away through the bridge).

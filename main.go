@@ -38,7 +38,8 @@ type Config struct {
 	TLSCert    string
 	TLSKey     string
 	PQOnly     bool
-	DevNoTimer bool // tests: no background loops
+	LANURL     string // the address phones use at home, when the browser's isn't usable
+	DevNoTimer bool   // tests: no background loops
 }
 
 func env(k, def string) string {
@@ -56,6 +57,7 @@ func loadConfig() Config {
 		TLSCert:   env("MUSTER_TLS_CERT", ""),
 		TLSKey:    env("MUSTER_TLS_KEY", ""),
 		PQOnly:    env("MUSTER_TLS_PQ_ONLY", "false") == "true",
+		LANURL:    env("MUSTER_LAN_URL", ""),
 	}
 }
 
