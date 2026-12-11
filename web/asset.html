@@ -57,7 +57,7 @@
 {{if $h.CPUs}}<div class="line"><span class="grow muted">CPU, 5-minute load</span>{{template "meter" (meterOf $h.CPUPct)}}</div>
 <div class="line"><span class="grow muted">Memory</span>{{template "meter" (meterOf $h.MemPct)}}</div>
 {{range $h.Disks}}<div class="line"><span class="grow muted">Disk <span class="id">{{.Mount}}</span> <span class="faint small">{{.FS}}</span></span>{{template "meter" (meterOf .Pct)}}</div>{{end}}
-{{if $h.GPU}}<div class="line"><span class="grow muted">GPU</span><span>{{$h.GPU}}</span></div>{{end}}
+{{if $h.GPU}}<div class="line"><span class="grow muted">GPU</span><span>{{$h.GPUText}}</span></div>{{end}}
 <div class="line"><span class="grow muted">Up</span><span>{{span $h.Uptime}}</span></div>{{end}}
 <div class="line"><span class="grow muted">Pending packages</span><span class="b">{{$h.Pending}}</span></div>
 <div class="line"><span class="grow muted">Automatic security updates</span><span>{{if $h.Unattended}}On{{else}}Off{{end}}</span></div>

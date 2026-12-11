@@ -164,6 +164,31 @@ func (h HostFacts) FullestDisk() (Disk, bool) {
 	return best, ok
 }
 
+// GPUText turns nvidia-smi's "name, util, used MiB, total MiB" into a short line.
+func (h HostFacts) GPUText() string {
+	f := strings.Split(h.GPU, ",")
+	if len(f) != 4 {
+		return h.GPU
+	}
+	for i := range f {
+		f[i] = strings.TrimSpace(f[i])
+	}
+	name := strings.TrimPrefix(strings.TrimPrefix(f[0], "NVIDIA "), "GeForce ")
+	used, _ := strconv.ParseFloat(f[2], 64)
+	total, _ := strconv.ParseFloat(f[3], 64)
+	return fmt.Sprintf("%s, %s%% busy, %.1f of %.0f GiB", name, f[1], used/1024, total/1024)
+}
+
+// Public reports whether any of the listener's addresses is reachable off the host.
+func (l Listener) Public() bool {
+	for _, a := range strings.Split(l.Addr, ", ") {
+		if !strings.HasPrefix(a, "127.") && !strings.HasPrefix(a, "[::1]") && !strings.HasPrefix(a, "::1") {
+			return true
+		}
+	}
+	return false
+}
+
 func (h HostFacts) Running() int {
 	n := 0
 	for _, c := range h.Containers {
@@ -378,8 +403,16 @@ func (a *App) applyReport(c *Conn, r Report) error {
 			drift = append(drift, Drift{"admin", ad, ad + " has admin rights"})
 		}
 	}
+	// one row per socket owner: the IPv4 and IPv6 listeners of a port merge into one
+	seenL := map[string]int{}
 	for _, l := range r.Listening {
 		if m := portRe.FindStringSubmatch(l.Addr); m != nil {
+			k := l.Proto + "/" + m[1] + "/" + l.Proc
+			if i, ok := seenL[k]; ok {
+				facts.Listeners[i].Addr += ", " + l.Addr
+				continue
+			}
+			seenL[k] = len(facts.Listeners)
 			facts.Listeners = append(facts.Listeners, Listener{Proto: l.Proto, Addr: l.Addr, Port: m[1], Proc: l.Proc})
 		}
 	}

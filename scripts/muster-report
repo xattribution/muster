@@ -84,13 +84,15 @@ fi
 printf ']'
 printf ',"sessions":['
 first=1
-who 2>/dev/null | while read -r u tty d t rest; do
+who 2>/dev/null | while read -r u tty rest; do
+  [ "$u" = muster ] && continue
   from=$(printf '%s' "$rest" | sed -n 's/.*(\(.*\)).*/\1/p')
-  sep; printf '{"user":"%s","tty":"%s","since":"%s %s","from":"%s"}' "$(esc "$u")" "$(esc "$tty")" "$(esc "$d")" "$(esc "$t")" "$(esc "$from")"
+  since=$(printf '%s' "$rest" | sed 's/ *(.*//')
+  sep; printf '{"user":"%s","tty":"%s","since":"%s","from":"%s"}' "$(esc "$u")" "$(esc "$tty")" "$(esc "$since")" "$(esc "$from")"
 done
 printf '],"logins":['
 first=1
-last -w -n 8 -i 2>/dev/null | awk 'NF>=7 && $1!="reboot" && $1!="wtmp" && $1!="" {print $1"\t"$3"\t"$4" "$5" "$6" "$7}' | while IFS=$'\t' read -r u from when; do
+last -w -n 8 -i 2>/dev/null | awk 'NF>=7 && $1!="reboot" && $1!="wtmp" && $1!="muster" && $1!="" {print $1"\t"$3"\t"$4" "$5" "$6" "$7}' | while IFS=$'\t' read -r u from when; do
   sep; printf '{"user":"%s","from":"%s","when":"%s"}' "$(esc "$u")" "$(esc "$from")" "$(esc "$when")"
 done
 printf ']'

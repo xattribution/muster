@@ -876,10 +876,11 @@ type GlanceRow struct {
 }
 
 type GlanceView struct {
-	Rows     []GlanceRow
-	Sessions []GlanceSession
-	Failed   []GlanceFailed
-	Served   []GlanceServed
+	Rows      []GlanceRow
+	Sessions  []GlanceSession
+	Failed    []GlanceFailed
+	Served    []GlanceServed
+	Listeners int
 }
 
 type GlanceSession struct {
@@ -890,7 +891,9 @@ type GlanceSession struct {
 type GlanceFailed struct{ Asset, Unit string }
 
 type GlanceServed struct {
-	Asset, Port, Proto, Proc string
+	Asset string
+	ID    int64
+	Ports []string
 }
 
 func (a *App) glancePage(w http.ResponseWriter, r *http.Request) {
@@ -926,7 +929,7 @@ func (a *App) glancePage(w http.ResponseWriter, r *http.Request) {
 			if len(hf.Containers) > 0 {
 				row.Containers = fmt.Sprintf("%d of %d", hf.Running(), len(hf.Containers))
 			}
-			row.Sessions, row.Failed, row.Ports, row.GPU = len(hf.Sessions), len(hf.ServicesFailed), len(hf.Listeners), hf.GPU
+			row.Sessions, row.Failed, row.Ports, row.GPU = len(hf.Sessions), len(hf.ServicesFailed), len(hf.Listeners), hf.GPUText()
 			row.Uptime = span(hf.Uptime)
 			for _, s := range hf.Sessions {
 				v.Sessions = append(v.Sessions, GlanceSession{as.Name, s})
@@ -934,10 +937,22 @@ func (a *App) glancePage(w http.ResponseWriter, r *http.Request) {
 			for _, u := range hf.ServicesFailed {
 				v.Failed = append(v.Failed, GlanceFailed{as.Name, u})
 			}
+			var ports []string
 			for _, l := range hf.Listeners {
-				if !strings.HasPrefix(l.Addr, "127.") && !strings.HasPrefix(l.Addr, "[::1]") {
-					v.Served = append(v.Served, GlanceServed{as.Name, l.Port, l.Proto, l.Proc})
+				if l.Public() && !(l.Proto == "udp" && (l.Port == "68" || l.Port == "546")) {
+					p := l.Port
+					if l.Proc != "" {
+						p += " " + l.Proc
+					}
+					if l.Proto == "udp" {
+						p += " (udp)"
+					}
+					ports = append(ports, p)
 				}
+			}
+			if len(ports) > 0 {
+				v.Served = append(v.Served, GlanceServed{Asset: as.Name, ID: as.ID, Ports: ports})
+				v.Listeners += len(ports)
 			}
 		case hasN:
 			row.CPU = meter(nf.CPUPct, fmt.Sprintf("%.0f%%", nf.CPUPct))

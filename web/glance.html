@@ -21,7 +21,7 @@
 <td>{{template "meter" .CPU}}</td>
 <td>{{template "meter" .Mem}}</td>
 <td>{{template "meter" .Disk}}{{if .DiskName}}<div class="small faint id">{{.DiskName}}</div>{{end}}</td>
-<td class="muted">{{if .Containers}}{{.Containers}} up{{else}}—{{end}}</td>
+<td class="muted" style="white-space: nowrap">{{if .Containers}}{{.Containers}} up{{else}}—{{end}}</td>
 {{if .Sessions}}<td class="r b">{{.Sessions}}</td>{{else}}<td class="r faint">0</td>{{end}}
 {{if .Failed}}<td class="r b" style="color: var(--bad)">{{.Failed}}</td>{{else}}<td class="r faint">0</td>{{end}}
 <td class="r muted">{{if .Uptime}}{{.Uptime}}{{else}}—{{end}}</td>
@@ -33,13 +33,10 @@
 
 <div class="row">
 <section class="col-main">
-<h2 class="sec">Served on the network<span class="legend">{{len $d.Served}} listeners</span></h2>
-<div class="pane" style="max-height: 520px; overflow-y: auto">
-{{if not $d.Served}}<div class="empty">No listeners reported.</div>{{else}}
-<table class="t">
-<thead><tr><th scope="col" style="width: 30%">Asset</th><th scope="col" style="width: 15%">Port</th><th scope="col" style="width: 15%">Protocol</th><th scope="col" style="width: 40%">Process</th></tr></thead>
-<tbody>{{range $d.Served}}<tr><td class="b" style="white-space: nowrap">{{.Asset}}</td><td class="id">{{.Port}}</td><td class="muted">{{.Proto}}</td><td class="muted">{{.Proc}}</td></tr>{{end}}</tbody>
-</table>{{end}}
+<h2 class="sec">Served on the network<span class="legend">{{$d.Listeners}} ports</span></h2>
+<div class="pane">
+{{if not $d.Served}}<div class="empty">No listeners reported.</div>{{end}}
+{{range $d.Served}}<div class="line" style="align-items: flex-start"><a class="b" style="text-decoration: none; color: var(--ink); width: 140px; flex: none; white-space: nowrap" href="/assets/{{.ID}}">{{.Asset}}</a><span class="grow small muted" style="line-height: 1.6">{{range $i, $p := .Ports}}{{if $i}}<span class="faint"> · </span>{{end}}<span style="white-space: nowrap">{{$p}}</span>{{end}}</span></div>{{end}}
 </div>
 </section>
 <div class="col-side" style="max-width: 520px; display: flex; flex-direction: column; gap: 24px">
