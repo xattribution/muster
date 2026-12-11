@@ -117,11 +117,11 @@ func TestObsidianSync(t *testing.T) {
 			t.Fatalf("wrote outside its folder: %s", p)
 		}
 	}
-	note := v.notes["03 Areas/Homelab/Muster/pve2.md"]
+	note := v.notes["03 Areas/Homelab/Muster/pve2 status.md"]
 	if !strings.Contains(note, "Host note: [[pve2]]") || !strings.Contains(note, "libssl3t64") || !strings.Contains(note, "| 8006 |") {
 		t.Fatalf("status note:\n%s", note)
 	}
-	if !strings.Contains(v.notes["03 Areas/Homelab/Muster/Muster.md"], "[[pve2]]") {
+	if !strings.Contains(v.notes["03 Areas/Homelab/Muster/Muster.md"], "[[pve2 status\\|pve2]]") {
 		t.Fatal("index missing")
 	}
 	// an unchanged sync rewrites nothing

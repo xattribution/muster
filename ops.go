@@ -218,14 +218,14 @@ func init() {
 				p := a.st.posture(t)
 				out := map[string]any{"posture": round1(p.Value), "at": ts(t), "in_policy": p.In, "out_of_policy": p.Out, "not_answering": p.Silent, "in_maintenance": p.Maint,
 					"next_muster": ts(nextMuster(clock(), a.st.policy()).Unix())}
-				var list []assetOut
+				list := []assetOut{}
 				for _, ac := range p.Assets {
 					o := asOut(ac.Asset)
 					o.State, o.Credit, o.Why, o.Points = ac.State, ac.Credit, ac.Why, round1(ac.Points)
 					list = append(list, o)
 				}
 				out["assets"] = list
-				var hist []map[string]any
+				hist := []map[string]any{}
 				for _, m := range a.st.musters(30) {
 					hist = append(hist, map[string]any{"day": m.Day, "posture": round1(m.Value)})
 				}
@@ -234,7 +234,7 @@ func init() {
 			}},
 		{Name: "list_assets", Description: "Every asset Muster knows, counted or hidden, with tier, kind, parent and when it last reported.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
-				var out []assetOut
+				out := []assetOut{}
 				for _, as := range a.st.assets() {
 					out = append(out, asOut(as))
 				}
@@ -255,7 +255,7 @@ func init() {
 					}
 				}
 				out := map[string]any{"asset": o}
-				var open, closed []findingOut
+				open, closed := []findingOut{}, []findingOut{}
 				for _, f := range a.st.findings(`f.asset_id=?`, as.ID) {
 					if f.Closed == 0 {
 						open = append(open, fOut(f, t))
@@ -292,7 +292,7 @@ func init() {
 					where, args = append(where, "f.severity=?"), append(args, s)
 				}
 				t := now()
-				var out []findingOut
+				out := []findingOut{}
 				for _, f := range a.st.findings(strings.Join(where, " AND "), args...) {
 					out = append(out, fOut(f, t))
 				}
@@ -301,7 +301,7 @@ func init() {
 		{Name: "glance", Description: "Quick-glance state of every host: CPU, memory and fullest disk, containers, signed-in sessions, failed services, uptime, GPU, plus what each host serves on the network.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
 				v := a.glance()
-				var rows []map[string]any
+				rows := []map[string]any{}
 				for _, r := range v.Rows {
 					m := map[string]any{"asset": r.Asset.Name, "state": r.State, "sessions": r.Sessions, "failed_services": r.Failed, "listeners": r.Ports, "uptime": r.Uptime}
 					if r.CPU != nil {
@@ -321,11 +321,11 @@ func init() {
 					}
 					rows = append(rows, m)
 				}
-				var sessions []map[string]string
+				sessions := []map[string]string{}
 				for _, s := range v.Sessions {
 					sessions = append(sessions, map[string]string{"asset": s.Asset, "user": s.S.User, "from": s.S.From, "since": s.S.Since})
 				}
-				var failed []map[string]string
+				failed := []map[string]string{}
 				for _, f := range v.Failed {
 					failed = append(failed, map[string]string{"asset": f.Asset, "unit": f.Unit})
 				}
@@ -337,7 +337,7 @@ func init() {
 			}},
 		{Name: "list_review", Description: "The review queue: changes since each host's baseline (new listening ports, users, admins, SSH keys) and disagreements with the wiki. Review never affects the posture.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
-				var out []map[string]any
+				out := []map[string]any{}
 				for _, r := range a.st.reviewItems() {
 					out = append(out, map[string]any{"id": r.ID, "asset": r.Asset, "kind": r.Kind, "key": r.Key, "title": r.Title, "seen": ts(r.Seen)})
 				}
@@ -347,7 +347,7 @@ func init() {
 			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.st.policy(), nil }},
 		{Name: "list_connections", Description: "The systems Muster collects from (Linux hosts over SSH, Proxmox, TrueNAS, the Obsidian wiki), with the last run and any error. Secrets are never returned.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
-				var out []connOut
+				out := []connOut{}
 				for _, c := range a.st.conns() {
 					out = append(out, cOut(c))
 				}

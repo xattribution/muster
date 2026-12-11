@@ -106,7 +106,7 @@ Muster and the homelab wiki keep each other up to date through the Local REST AP
 
 - **Read.** Each host note is matched to an asset by its `muster:` frontmatter field, then `hostname:`, then the file name. Its role, summary, address, status and last update show on the asset page with an Open in Obsidian link. Settings lists active host notes with no asset and assets with no host note.
 - **Disagreements go to Review.** A different IP than the one Muster connects to, or a note marked retired, inactive or archived for an asset that is answering, opens a Review item. Accepting it records it in the baseline; fixing the note closes it on the next sync. Nothing here scores.
-- **Write.** After each sync Muster writes `Muster.md` (posture and a table of assets) and one status note per counted asset (state, open findings, host facts, containers, listeners, Proxmox backups) into its own folder. It only rewrites a note when the content changed. It never edits the wiki's own notes; to show a status note inside a host note, embed it with `![[<asset>]]`.
+- **Write.** After each sync Muster writes `Muster.md` (posture and a table of assets) and one status note per counted asset (state, open findings, host facts, containers, listeners, Proxmox backups) into its own folder. It only rewrites a note when the content changed. It never edits the wiki's own notes; to show a status note inside a host note, embed it with `![[<asset> status]]`. Status notes are named `<asset> status` so they never share a name with a host note, which would make the wiki's own `[[host]]` links ambiguous.
 - The two folders may not overlap, and neither may leave the vault.
 
 ## 5b. Agents: the API and MCP

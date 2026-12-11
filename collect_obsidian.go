@@ -9,7 +9,9 @@ package main
 //     different IP, a host the wiki calls retired that still answers) go to Review.
 //   - Write: one status note per asset, plus an index, in Muster's own folder.
 //     Muster never edits the wiki's own notes; embed a status note in a host note
-//     with ![[<name>]] instead. A note is only rewritten when its content changes.
+//     with ![[<name> status]] instead. Status notes carry " status" in their
+//     name so they never share a name with a host note, which would make the
+//     wiki's own [[host]] links ambiguous. A note is only rewritten when its content changes.
 
 import (
 	"bytes"
@@ -274,14 +276,14 @@ func (a *App) writeWiki(ctx context.Context, o obsidian, out string) (int, error
 	fmt.Fprintf(&idx, "**%.0f%% in policy** at %s: %d in policy, %d out, %d not answering, %d in maintenance.\n\n", p.Value, stamp, p.In, p.Out, p.Silent, p.Maint)
 	idx.WriteString("| Asset | Tier | State | Why |\n|---|---|---|---|\n")
 	for _, ac := range p.Assets {
-		fmt.Fprintf(&idx, "| [[%s]] | %s | %s | %s |\n", ac.Asset.Name, tierLabel[ac.Asset.Tier], stateWord(ac), mdCell(ac.Why))
+		fmt.Fprintf(&idx, "| [[%s status\\|%s]] | %s | %s | %s |\n", ac.Asset.Name, ac.Asset.Name, tierLabel[ac.Asset.Tier], stateWord(ac), mdCell(ac.Why))
 	}
 	idx.WriteString("\n_Written by Muster. Edits here are replaced on the next sync._\n")
 	if err := put("Muster", idx.String()); err != nil {
 		return written, err
 	}
 	for _, ac := range p.Assets {
-		if err := put(ac.Asset.Name, a.statusNote(ac, byAsset[ac.Asset.ID], stamp, t)); err != nil {
+		if err := put(ac.Asset.Name+" status", a.statusNote(ac, byAsset[ac.Asset.ID], stamp, t)); err != nil {
 			return written, err
 		}
 	}
