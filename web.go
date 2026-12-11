@@ -23,6 +23,7 @@ type App struct {
 	dev     *devState
 	devMux  http.Handler
 	tether  *tether
+	console *consoleMgr
 	cfg     Config
 	st      *Store
 	certs   *certSource
@@ -32,7 +33,7 @@ type App struct {
 }
 
 func newApp(cfg Config, st *Store, certs *certSource) *App {
-	a := &App{cfg: cfg, st: st, certs: certs, logins: newLimiter(), running: newKeyLock(), dev: newDevState()}
+	a := &App{cfg: cfg, st: st, certs: certs, logins: newLimiter(), running: newKeyLock(), dev: newDevState(), console: newConsoleMgr()}
 	a.tmpl = parseTemplates()
 	a.devMux = a.deviceRoutes()
 	a.tether = newTether(a)
@@ -145,6 +146,11 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /settings/tokens", a.requireUser(a.tokenAdd))
 	mux.HandleFunc("POST /settings/backup", a.requireUser(a.backupDownload))
 	mux.HandleFunc("GET /settings/app.apk", a.requireUser(a.serveAPK))
+	mux.HandleFunc("GET /console/ws", a.requireUser(a.consoleWS))
+	mux.HandleFunc("GET /console/{asset}", a.requireUser(a.consolePage))
+	mux.HandleFunc("POST /console/sessions/{id}/end", a.requireUser(a.consoleEnd))
+	mux.HandleFunc("POST /console/screen/{asset}", a.requireUser(a.screenOpen))
+	mux.HandleFunc("GET /console/screen/ws/{id}", a.requireUser(a.screenWS))
 	mux.HandleFunc("GET /join/{token}", a.joinScript)
 	mux.HandleFunc("POST /join/{token}", a.joinEnroll)
 	mux.HandleFunc("POST /settings/join", a.requireUser(a.joinNew))
@@ -583,25 +589,27 @@ func (a *App) assetsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 type AssetView struct {
-	A        Asset
-	Credit   AssetCredit
-	Open     []DueRow
-	Closed   []Finding
-	Host     *HostFacts
-	Guest    *GuestFacts
-	App      *AppFacts
-	NAS      *NASFacts
-	Tiers    []string
-	Labels   map[string]string
-	InMaint  bool
-	MaxRisk  int
-	Children []Asset
-	Wiki     *WikiFacts
-	WikiLink template.URL
-	Node     *NodeFacts
-	Stack    *StackFacts
-	Impact   []ImpactRow
-	Needs    []ImpactRow // what this asset depends on
+	A          Asset
+	Credit     AssetCredit
+	Open       []DueRow
+	Closed     []Finding
+	Host       *HostFacts
+	Guest      *GuestFacts
+	App        *AppFacts
+	NAS        *NASFacts
+	Tiers      []string
+	Labels     map[string]string
+	InMaint    bool
+	MaxRisk    int
+	Children   []Asset
+	Wiki       *WikiFacts
+	WikiLink   template.URL
+	Node       *NodeFacts
+	Stack      *StackFacts
+	Impact     []ImpactRow
+	Needs      []ImpactRow // what this asset depends on
+	Console    string      // terminal, desktop or ""
+	ConsoleWhy string
 }
 
 // ImpactRow is one line of the impact tree, flattened for the template.
@@ -679,6 +687,10 @@ func (a *App) assetPage(w http.ResponseWriter, r *http.Request) {
 		v.Stack = &sf
 	}
 	v.Impact = a.impactRows(a.st.impact(as.Name), 0, nil)
+	v.Console = a.consoleKind(as)
+	if v.Console == "" {
+		v.ConsoleWhy = a.consoleWhy(as)
+	}
 	if as.Parent != "" {
 		v.Needs = a.impactRows([]*Impact{{Asset: as.Parent, Why: "runs on"}}, 0, v.Needs)
 	}
@@ -830,6 +842,8 @@ type SettingsView struct {
 	Conns       []Conn
 	PubKey      string
 	Install     string
+	Sessions    []SessionView
+	History     []ConsoleLog
 	App         AppRelease
 	HasApp      bool
 	Join        string
@@ -855,6 +869,7 @@ func (a *App) renderSettingsWith(w http.ResponseWriter, r *http.Request, newToke
 		v.Install = hostInstall(v.PubKey)
 	}
 	v.App, _, v.HasApp = latestApp(a.cfg)
+	v.Sessions, v.History = a.console.list(), a.st.consoleHistory(12)
 	if j, err := a.st.currentJoin(false, ""); err == nil {
 		v.Join, v.JoinTier, v.JoinExpires = a.joinCommand(r, j), j.Tier, j.Expires
 	}

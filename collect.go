@@ -20,20 +20,21 @@ import (
 
 // Conn is a connection's config. Secrets live inside it, sealed in the database.
 type Conn struct {
-	ID      int64  `json:"-"`
-	Kind    string `json:"-"` // ssh, proxmox, truenas
-	Name    string `json:"-"`
-	Tier    string `json:"tier,omitempty"`     // tier for the asset it creates (ssh) or for the appliance itself
-	Host    string `json:"host,omitempty"`     // ssh host or name
-	Port    int    `json:"port,omitempty"`     // ssh port
-	User    string `json:"user,omitempty"`     // ssh user, default muster
-	URL     string `json:"url,omitempty"`      // API base, e.g. https://pve1:8006
-	TokenID string `json:"token_id,omitempty"` // Proxmox token id, user@realm!name
-	Secret  string `json:"secret,omitempty"`   // Proxmox token secret, TrueNAS API key
-	Pin     string `json:"pin,omitempty"`      // SHA-256 of the server's certificate or SSH host key, pinned on first contact
-	Folder  string `json:"folder,omitempty"`   // Obsidian: the wiki's hosts folder
-	Out     string `json:"out,omitempty"`      // Obsidian: Muster's own folder for status notes
-	Vault   string `json:"vault,omitempty"`    // Obsidian: vault name, for obsidian:// links
+	ID          int64  `json:"-"`
+	Kind        string `json:"-"` // ssh, proxmox, truenas
+	Name        string `json:"-"`
+	Tier        string `json:"tier,omitempty"`         // tier for the asset it creates (ssh) or for the appliance itself
+	Host        string `json:"host,omitempty"`         // ssh host or name
+	Port        int    `json:"port,omitempty"`         // ssh port
+	User        string `json:"user,omitempty"`         // ssh user, default muster
+	URL         string `json:"url,omitempty"`          // API base, e.g. https://pve1:8006
+	TokenID     string `json:"token_id,omitempty"`     // Proxmox token id, user@realm!name
+	Secret      string `json:"secret,omitempty"`       // Proxmox token secret, TrueNAS API key
+	Pin         string `json:"pin,omitempty"`          // SHA-256 of the server's certificate or SSH host key, pinned on first contact
+	Folder      string `json:"folder,omitempty"`       // Obsidian: the wiki's hosts folder
+	Out         string `json:"out,omitempty"`          // Obsidian: Muster's own folder for status notes
+	Vault       string `json:"vault,omitempty"`        // Obsidian: vault name, for obsidian:// links
+	ConsoleUser string `json:"console_user,omitempty"` // ssh: the account the Console logs in as, with a certificate
 
 	LastRun int64  `json:"-"`
 	LastOK  int64  `json:"-"`

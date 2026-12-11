@@ -138,13 +138,18 @@ func (a *App) joinScript(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Muster has no SSH key yet", http.StatusInternalServerError)
 		return
 	}
+	ca, err := consoleCA(a.cfg.StateDir)
+	if err != nil {
+		http.Error(w, "Muster has no Console key yet", http.StatusInternalServerError)
+		return
+	}
 	pub := string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprint(w, joinScriptText(a.lanURL(r), a.certs.spkiPin(), j.Token, j.Tier, pub))
+	fmt.Fprint(w, joinScriptText(a.lanURL(r), a.certs.spkiPin(), j.Token, j.Tier, pub, string(ssh.MarshalAuthorizedKey(ca.PublicKey()))))
 }
 
-func joinScriptText(base, pin, token, tier, pub string) string {
+func joinScriptText(base, pin, token, tier, pub, caPub string) string {
 	return `#!/bin/sh
 # Adds this host to Muster at ` + base + `.
 # To take it off again: curl … | sudo sh -s -- --remove
@@ -152,6 +157,7 @@ set -eu
 [ "$(id -u)" = 0 ] || { echo "Run it with sudo." >&2; exit 1; }
 if [ "${1:-}" = "--remove" ]; then
   rm -f /etc/sudoers.d/muster /usr/local/sbin/muster-report
+  ` + strings.ReplaceAll(consoleRemove, "\n", "\n  ") + `
   id muster >/dev/null 2>&1 && userdel -r muster 2>/dev/null || true
   echo "Removed Muster's account from $(hostname). Delete the host in Muster to drop its history."
   exit 0
@@ -160,13 +166,14 @@ NAME="${MUSTER_NAME:-$(hostname -s 2>/dev/null || hostname)}"
 TIER="${MUSTER_TIER:-` + tier + `}"
 ADDR="${MUSTER_ADDR:-}"
 ` + hostInstallBody(pub) + `
+` + consoleSetup(caPub) + `
 PORT=$( (sshd -T 2>/dev/null || true) | awk '$1=="port"{print $2; exit}')
 [ -n "$PORT" ] || PORT=22
 KEY=$(cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null || cat /etc/ssh/ssh_host_ecdsa_key.pub 2>/dev/null || cat /etc/ssh/ssh_host_rsa_key.pub 2>/dev/null || true)
 echo "Muster's account is set up. Checking in…"
 curl -fsS -k --pinnedpubkey '` + pin + `' --max-time 90 \
   --data-urlencode "name=$NAME" --data-urlencode "port=$PORT" --data-urlencode "addr=$ADDR" \
-  --data-urlencode "tier=$TIER" --data-urlencode "hostkey=$KEY" \
+  --data-urlencode "tier=$TIER" --data-urlencode "hostkey=$KEY" --data-urlencode "console=$CONSOLE_ON" \
   '` + base + `/join/` + token + `'
 `
 }
@@ -179,6 +186,9 @@ func (a *App) joinEnroll(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	c, err := enrollConn(r.PostFormValue("name"), r.PostFormValue("addr"), clientIP(r), r.PostFormValue("port"), r.PostFormValue("tier"), j.Tier, r.PostFormValue("hostkey"))
+	if u := strings.TrimSpace(r.PostFormValue("console")); consoleAccount.MatchString(u) {
+		c.ConsoleUser = u
+	}
 	if err != nil {
 		http.Error(w, err.Error()+"\n", http.StatusBadRequest)
 		return

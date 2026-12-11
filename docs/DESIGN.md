@@ -30,7 +30,8 @@ The design canvas has every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd
 | 2 | Action catalog with safety nets and health checks, Changes page with rollback, Backups page with snapshot and backup actions | Next |
 | 3 | Tailscale built in (tsnet), UniFi, Home Assistant, NPM, Cloudflare and Tailscale collectors, exposure-based tiers, OSV and Debian/Ubuntu tracker matching, KEV, Trivy image scans | Planned |
 | 4 | Burrow's device channel and the tethersys bridge (section 11), the Android app (section 13) | Built |
-| 5 | Console: built-in, agentless remote access to every asset (terminal, desktop, snapshot), embedded or popped out, on the web and in the app (section 11b) | Planned |
+| 4b | One-command host join (section 5c), backups that hold every key and move Muster to another machine, the Portainer connection, dependency links and the impact view (section 5d), the phone app served by Muster and updated from it | Built |
+| 5 | Console: terminals over SSH certificates and Proxmox screens, embedded, popped out or full screen, shared windows, timeouts, CLI and agent tools (section 11b) | Built (web). Next: desktops on Linux hosts, the Console in the app, recording |
 
 **Severity in milestone 1.** Until flaw matching lands (milestone 3), severities come from the update itself: a package from a `-security` origin is high, other package updates are low, a reboot for a newer kernel is high, any other pending reboot is hygiene, a TrueNAS release or app update is medium, and a backup or replication past its target is hygiene. A backup finding opens when the backup passes its target and goes overdue after the hygiene window.
 
@@ -241,7 +242,21 @@ Muster is one self-contained app. Tailscale runs inside the Muster process throu
 - **Remote phone access** still goes through the device channel and the bridge (section 11). Tailscale is an extra way in for the web UI and for collectors; the app works with or without it.
 - Check the tsnet API against the version pinned in `go.mod` when building this; the names above match tsnet as of late 2026.
 
-## 11b. Console (milestone 5, planned)
+## 5c. Joining a host
+
+Settings → Add a Linux host shows one line to run on the host: `curl -fsSk --pinnedpubkey sha256//<Muster's key> https://<muster>/join/<token> | sudo sh`. The pin makes the self-signed certificate safe to use (curl checks it even with `-k`). The script it serves (`join.go`) makes the restricted `muster` account, installs the report script, trusts the Console's certificate authority for the account that ran `sudo` (section 11b), and posts the host's name, SSH port, host key and that account back. Muster adds the host with its key already pinned and prints the first check. A token works on any number of hosts for 24 hours; `MUSTER_NAME`, `MUSTER_ADDR`, `MUSTER_TIER` and `MUSTER_CONSOLE_USER` override what the script finds, and `sudo sh -s -- --remove` undoes it. `muster join [tier]`, the `host_setup` and `new_join_command` tools give the same line.
+
+## 5d. Dependencies and impact
+
+Muster links assets two ways. An asset's parent says where it runs: a VM on its Proxmox node, a TrueNAS app on TrueNAS, a Portainer stack on its Docker host. The `deps` table holds the rest, each written by the collector that saw it: a host with an NFS or SMB mount stores data on the system serving it (from the report's `df` sources), a Proxmox node with NFS or SMB storage stores VM disks on, or backs up to, that system, a stack is managed by Portainer, and the owner can add a link by hand (`set_dependency`). The impact view (`impact` tool, and "If this goes down" on each asset page) walks those links down from an asset as a tree; "managed by" and "backs up to" show what is affected without passing it on, since Portainer going down leaves its stacks running.
+
+**Portainer** (`collect_portainer.go`) reads with an API key. Each environment is matched to an asset by Docker's host name, then by its address, and the local socket goes to the host Portainer runs on. Compose projects become stack assets under that host with their containers; an unhealthy or restarting container is a hygiene finding. TrueNAS's own app containers (`ix-*`) are left to the TrueNAS connection.
+
+## 11b. Console (milestone 5)
+
+**Built:** terminals for every host that ran the join command (`console.go`, `console_ca.go`), Proxmox VM and container screens through `vncproxy` (`console_pve.go`, the token needs `VM.Console`), the pane on each asset page with Control and View only, pop-out and full screen, one shell shared by every window with control passed between them, the idle warning and limits below, Settings → Console with open sessions and history, `muster console <asset>`, and the `console_open`, `console_sessions`, `console_snapshot` and `console_end` tools. The browser side is xterm.js and noVNC, vendored in `web/static/vendor`. **Next:** desktops on Linux hosts, the Console in the app over the device channel, clipboard and file drop, recording.
+
+The plan as written:
 
 Remote access to every asset, built into Muster like Guacamole or RustDesk but without their parts showing: one click from an asset opens a live terminal or desktop, interactive or view-only, in a resizable pane beside the asset or popped out into its own window. Everything runs inside the one container and needs nothing installed on the hosts. The owner never types a password or copies a key to get a session.
 

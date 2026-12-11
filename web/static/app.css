@@ -1,4 +1,5 @@
 /* Muster. Rules: docs/UI.md. Every color is a token; each color has one job. */
+[hidden]{display:none !important}
 :root{--bg:#000000;--pane:#1c1c1e;--fill:#2c2c2e;--thumb:#636366;--rule:#38383a;--ink:#ffffff;--ink-2:#aeaeb2;--ink-3:#8e8e93;--link:#0a84ff;--accent:#0071e3;--on-accent:#ffffff;--ok:#30d158;--ok-c:#0e3a1e;--open:#48484a;--soon:#ff8a3d;--soon-c:#45240e;--bad:#ff453a;--bad-c:#4a1513;--unk:#8e8e93;color-scheme:dark}
 @media (prefers-color-scheme: light){:root{--bg:#f2f2f7;--pane:#ffffff;--fill:#eeeef3;--thumb:#ffffff;--rule:#e5e5ea;--ink:#000000;--ink-2:#48484e;--ink-3:#6c6c70;--link:#0066cc;--ok:#1f8a3c;--ok-c:#e2f5e7;--open:#c7c7cc;--soon:#c4520a;--soon-c:#fdeadc;--bad:#d70015;--bad-c:#fde3e2;--unk:#6c6c70;color-scheme:light}}
 *{box-sizing:border-box}
@@ -66,3 +67,8 @@ details summary{cursor:pointer;color:var(--link);font-weight:600}
 .gl:first-child{border-top:0}
 .gl-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
 .gl-m{display:grid;grid-template-columns:64px 1fr;align-items:center}
+.console{display:flex;flex-direction:column;background:var(--pane);border-radius:16px;overflow:hidden;resize:vertical;height:460px;min-height:220px;max-height:90vh}
+.console .ctl{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.console .term{flex:1;min-height:0;padding:8px 4px 4px 12px;overflow:hidden}
+.console.full{height:100vh;max-height:none;border-radius:0;resize:none}
+.console:fullscreen{height:100vh;border-radius:0}

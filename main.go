@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"golang.org/x/crypto/ssh"
 	"log"
 	"net"
 	"net/http"
@@ -164,6 +165,17 @@ func main() {
 		}
 		b, _ := json.Marshal(out)
 		fmt.Println(string(b))
+	case "console":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: muster console <asset>")
+			os.Exit(2)
+		}
+		if err := consoleCmd(cfg, os.Args[2]); err != nil {
+			if _, ok := err.(*ssh.ExitError); !ok {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
 	case "app":
 		if len(os.Args) < 6 || os.Args[2] != "publish" {
 			fmt.Fprintln(os.Stderr, "usage: muster app publish <signed apk> <version name> <version code>")
@@ -207,7 +219,7 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | restore <file> | join [tier] | app publish <apk> <name> <code> | device add <name> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port] | call <tool> [json] | mcp | token create|list|revoke")
+		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | restore <file> | join [tier] | console <asset> | app publish <apk> <name> <code> | device add <name> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port] | call <tool> [json] | mcp | token create|list|revoke")
 		os.Exit(2)
 	}
 }

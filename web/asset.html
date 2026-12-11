@@ -10,7 +10,12 @@
 {{else if eq $d.Credit.State "silent"}}<span class="k k-unk" style="height: 30px; font-size: 15px">{{$d.Credit.Why}}</span>
 {{else if eq $d.Credit.State "in"}}<span class="k k-ok" style="height: 30px; font-size: 15px">In policy</span>
 {{else}}<span class="k k-over" style="height: 30px; font-size: 15px">{{$d.Credit.Why}}</span>{{end}}
+<span class="grow"></span>
+{{if $d.Console}}<button class="btn pri" type="button" data-console-open="console-pane">{{if eq $d.Console "desktop"}}Open screen{{else}}Open terminal{{end}}</button>{{else if $d.ConsoleWhy}}<button class="btn info" type="button" aria-label="Why there is no console" title="{{$d.ConsoleWhy}}">i</button>{{end}}
 </div>
+{{if $d.Console}}<link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+<div class="console" id="console-pane" hidden data-console data-asset="{{$a.Name}}" data-kind="{{$d.Console}}"></div>
+<script type="module" src="/static/console.js"></script>{{end}}
 
 <div class="pane" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr))">
 <div class="pad" style="border-right: 1px solid var(--rule)"><div class="small faint">What it is</div><div class="b" style="font-size: 17px; margin-top: 2px">{{if $a.Label}}{{$a.Label}}{{else}}{{$a.Kind}}{{end}}</div></div>

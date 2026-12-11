@@ -157,6 +157,17 @@
 </div>
 </section>
 
+<section id="console">
+<h2 class="sec">Console<button class="btn info" type="button" aria-label="About the Console" title="Terminals log in with a certificate Muster signs for five minutes, as the account that ran the join command on that host. Proxmox screens use the Proxmox token, which needs the VM.Console privilege. Sessions close after 15 minutes without input and after 8 hours.">i</button></h2>
+<div class="pane">
+{{if not $d.Sessions}}<div class="empty">No open sessions.</div>{{end}}
+{{range $d.Sessions}}<div class="line"><span class="grow"><span class="b">{{.Asset}}</span> <span class="small faint">{{if eq .Kind "desktop"}}Screen{{else}}Terminal as {{.Account}}{{end}}, {{.Client}}, {{.Viewers}} {{if eq .Viewers 1}}window{{else}}windows{{end}}</span></span>
+<a class="btn" href="/console/{{.Asset}}?session={{.ID}}" target="_blank" rel="noopener">Open</a>
+<form method="post" action="/console/sessions/{{.ID}}/end"><button class="btn" type="submit" style="color: var(--bad)">End</button></form></div>{{end}}
+{{range $d.History}}{{if .Ended}}<div class="line"><span class="grow small"><span class="b">{{.Asset}}</span> <span class="faint">{{if eq .Kind "desktop"}}screen{{else}}as {{.Account}}{{end}}, {{.Client}}, {{clock .Started}} for {{span (sub .Ended .Started)}}. {{.Why}}</span></span></div>{{end}}{{end}}
+</div>
+</section>
+
 <section>
 <h2 class="sec">Backup and move</h2>
 <div class="pane"><div class="line"><span class="grow">Everything Muster keeps, with its keys, in one file. Restore it on any machine with <span class="id">install.sh restore</span> and phones stay paired.</span><form method="post" action="/settings/backup"><button class="btn" type="submit">Download backup</button></form></div></div>

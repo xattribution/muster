@@ -35,6 +35,10 @@ Every update backs up first, then prints the command to go back. Clean up remove
 
 **AI agents.** Muster has an MCP server and a REST API. Create a token under Settings → Agents and API, then point an MCP client at `https://<server-ip>:39417/mcp` with the header `Authorization: Bearer <token>`. On the Docker host itself, `docker exec -i muster muster mcp` works with no token. A read-only token can see everything; a full-access token can also add connections, set tiers and maintenance, and accept risk.
 
+**Console.** Each asset page has Open terminal (Linux hosts and Proxmox nodes that ran the join command) or Open screen (Proxmox VMs and containers). The terminal logs in as the account that ran the join command, with a certificate Muster signs for five minutes, so there's no password or key to manage. It opens under the asset, and can be popped out or made full screen; other windows join the same shell and watch until they take control. Sessions close after 15 minutes without input. On the Docker host, `docker exec -it muster muster console <asset>` opens the same login in your terminal. Proxmox screens need the `VM.Console` privilege on Muster's token.
+
+**Portainer.** Add it under Settings with an API key. Muster puts each stack under the host it runs on and lists what goes down with each system on its asset page.
+
 To keep your own changes, such as a backup folder on the NAS, put them in `~/muster/compose.override.yaml`. Updates never touch that file.
 
 ## 2. Tailscale

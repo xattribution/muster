@@ -200,6 +200,43 @@ func (h HostFacts) Running() int {
 	return n
 }
 
+// sshDial opens an SSH connection to c's host as user, checking its host key
+// against the pin. With firstUse, a host with no pin yet is pinned now; the
+// Console never sets pinFirst, so it only talks to hosts Muster already knows.
+func sshDial(ctx context.Context, c *Conn, user string, auth ssh.AuthMethod, firstUse bool) (*ssh.Client, error) {
+	port := c.Port
+	if port == 0 {
+		port = 22
+	}
+	cfg := &ssh.ClientConfig{
+		User:    user,
+		Auth:    []ssh.AuthMethod{auth},
+		Timeout: 20 * time.Second,
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			fp := ssh.FingerprintSHA256(key)
+			if c.Pin == "" && firstUse {
+				c.Pin = fp
+				return nil
+			}
+			if c.Pin != fp {
+				return fmt.Errorf("the host key changed (pinned %s, now %s); remove and add the host again if this is expected", c.Pin, fp)
+			}
+			return nil
+		},
+	}
+	var d net.Dialer
+	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	conn, chans, reqs, err := ssh.NewClientConn(raw, c.Host, cfg)
+	if err != nil {
+		raw.Close()
+		return nil, err
+	}
+	return ssh.NewClient(conn, chans, reqs), nil
+}
+
 // sshSigner loads or creates Muster's own ed25519 key in the state folder.
 func sshSigner(stateDir string) (ssh.Signer, error) {
 	path := filepath.Join(stateDir, "ssh_ed25519")
@@ -251,37 +288,10 @@ func collectSSH(ctx context.Context, a *App, c *Conn) error {
 	if user == "" {
 		user = "muster"
 	}
-	port := c.Port
-	if port == 0 {
-		port = 22
-	}
-	cfg := &ssh.ClientConfig{
-		User:    user,
-		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		Timeout: 20 * time.Second,
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			fp := ssh.FingerprintSHA256(key)
-			if c.Pin == "" {
-				c.Pin = fp
-				return nil
-			}
-			if c.Pin != fp {
-				return fmt.Errorf("the host key changed (pinned %s, now %s); remove and add the host again if this is expected", c.Pin, fp)
-			}
-			return nil
-		},
-	}
-	var d net.Dialer
-	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(port)))
+	client, err := sshDial(ctx, c, user, ssh.PublicKeys(signer), true)
 	if err != nil {
 		return err
 	}
-	conn, chans, reqs, err := ssh.NewClientConn(raw, c.Host, cfg)
-	if err != nil {
-		raw.Close()
-		return err
-	}
-	client := ssh.NewClient(conn, chans, reqs)
 	defer client.Close()
 	sess, err := client.NewSession()
 	if err != nil {

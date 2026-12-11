@@ -1,0 +1,5 @@
+{{define "content"}}{{$d := .Data}}
+<link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+<div class="console full" data-console data-autostart data-popout data-asset="{{$d.Asset}}" data-kind="{{$d.Kind}}" data-session="{{$d.Session}}"></div>
+<script type="module" src="/static/console.js"></script>
+{{end}}

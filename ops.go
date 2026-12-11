@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -378,6 +379,21 @@ func init() {
 			}},
 		{Name: "list_dependencies", Description: "Every dependency link Muster knows besides parents: asset, what it depends on, why, detail and where the link came from (a collector, or owner for links set by hand).",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.st.edges(), nil }},
+		{Name: "console_sessions", Description: "Open Console sessions (terminals and Proxmox screens): asset, kind, account, client, start, windows attached, seconds since the last input.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.console.list(), nil }},
+		{Name: "console_snapshot", Description: "The last lines of an open terminal session on an asset, as plain text, to see what is on its screen without touching it. Open one with console_open first if none is open.",
+			Params: []Param{sp("asset", "asset name", true), ip("lines", "how many lines, default 40", false)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				s := a.console.forAsset(in.str("asset"), "terminal")
+				if s == nil {
+					return nil, errors.New("no open terminal on " + in.str("asset"))
+				}
+				n := in.int("lines")
+				if n <= 0 || n > 400 {
+					n = 40
+				}
+				return map[string]any{"session": s.ID, "asset": s.Asset, "text": s.snapshotText(n)}, nil
+			}},
 		{Name: "wiki_status", Description: "The last Obsidian sync: host notes matched, active host notes with no asset, assets with no host note, status notes written.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
 				var w WikiSync
@@ -405,6 +421,41 @@ func init() {
 				}
 				_, err = a.st.exec(`INSERT OR REPLACE INTO deps(asset, on_asset, why, detail, source) VALUES(?,?,?,?,?)`, as.Name, on.Name, "depends on", trunc(in.str("note"), 200), "owner")
 				return map[string]any{"asset": as.Name, "on": on.Name}, err
+			}},
+		{Name: "console_open", Write: true, Description: "Open a terminal on an asset (or join the one already open) and return the link for the owner to watch or take over in a browser. The terminal logs in with a five-minute certificate as the account set up by the join command. For Proxmox VMs and containers it returns the screen link instead.",
+			Params: []Param{sp("asset", "asset name", true)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				as, err := a.assetNamed(in.str("asset"))
+				if err != nil {
+					return nil, err
+				}
+				base := a.lanURL(nil)
+				switch a.consoleKind(as) {
+				case "terminal":
+					s := a.console.forAsset(as.Name, "terminal")
+					if s == nil {
+						if s, err = a.openTerminal(ctx, as.Name, "an agent", 120, 32); err != nil {
+							return nil, err
+						}
+					}
+					return map[string]any{"session": s.ID, "kind": "terminal", "url": base + "/console/" + url.PathEscape(as.Name) + "?session=" + s.ID, "note": "It closes after 15 minutes without input, or 60 seconds after the last window attached to it closes."}, nil
+				case "desktop":
+					return map[string]any{"kind": "desktop", "url": base + "/console/" + url.PathEscape(as.Name)}, nil
+				}
+				if why := a.consoleWhy(as); why != "" {
+					return nil, errors.New(why)
+				}
+				return nil, errors.New("no console for " + as.Name)
+			}},
+		{Name: "console_end", Write: true, Description: "End an open Console session by its id (from console_sessions).",
+			Params: []Param{sp("session", "session id", true)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				s := a.console.get(in.str("session"))
+				if s == nil {
+					return nil, errors.New("no such session")
+				}
+				s.end("Ended by an agent.")
+				return map[string]any{"ended": true}, nil
 			}},
 		{Name: "new_join_command", Write: true, Description: "Make a new one-line join command for adding Linux hosts (the old one stops working). It works on any number of hosts for 24 hours; run it on each host, and remove with the returned remove command.",
 			Params: []Param{sp("tier", tierDesc+" Default internal.", false)},
