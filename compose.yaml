@@ -1,0 +1,21 @@
+# Muster on any Docker host. install.sh writes .env next to this file and replaces this
+# file on `update`. Put your own changes in compose.override.yaml instead: Docker Compose
+# merges it in, and updates never touch it.
+services:
+  muster:
+    image: ghcr.io/xattribution/muster:${MUSTER_TAG:-latest}   # install.sh update <version> pins one
+    container_name: muster
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${PORT:-39417}:39417"        # web UI and the phone channel; keep it on your LAN
+    environment:
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./state:/state                # database, keys, certificate, collector key, tether identity
+      - ./backups:/backups            # database copies; point this at the NAS in compose.override.yaml
+    healthcheck:
+      test: ["CMD", "muster", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

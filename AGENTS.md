@@ -1,0 +1,21 @@
+# Muster: notes for coding agents
+
+Muster is a single-pane management system for Jared's homelab: one posture number (the weighted share of assets inside their fix windows), the suspense of every finding, update history with rollback, backups and snapshots, and a fixed catalog of actions, on the web and in an Android app that keeps control off-network.
+
+**Status: design stage.** No application code yet. The screens live on the design canvas: https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1
+
+## Read before changing anything
+
+- `docs/DESIGN.md`: intent, architecture, data model, collectors, the scoring model, actions, rollback, backups, remote access, deployment. Read it whole before writing code.
+- `docs/UI.md`: the visual system. Read it before touching any screen, web or app.
+- Burrow (`github.com/xattribution/burrow`, `docs/DESIGN.md` sections 14, 16 and 16c): the device channel, pairing, the tethersys bridge and the installer that Muster reuses. Copy that code rather than rewriting it.
+
+## Rules
+
+- Push straight to `main`. One branch, no pull requests.
+- American spelling in code, comments, copy and docs.
+- Posture changes only when a window ends or a fix lands. Anything that makes it move on drift, alerts or a machine switching off is a bug (DESIGN.md section 6).
+- Actions come only from the catalog, with a safety net first and a health check after (DESIGN.md section 8).
+- Each color has one meaning and every color is a token (UI.md section 2).
+- Keep `install.sh`, `compose.yaml` and `compose.tailscale.yaml` working together: check with `bash -n install.sh`, `shellcheck install.sh` and `docker compose config` (with and without `COMPOSE_FILE=compose.yaml:compose.tailscale.yaml`).
+- When behavior changes, update DESIGN.md or UI.md in the same commit.

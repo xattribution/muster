@@ -1,0 +1,24 @@
+# Optional: put the Muster container on your tailnet as its own machine.
+# install.sh tailscale <auth-key> turns this on by adding it to COMPOSE_FILE in .env;
+# install.sh tailscale off turns it off. Muster shares the tailscale container's network,
+# so it answers at http(s)://<TS_HOSTNAME>:39417 on the tailnet, and on the LAN port as before.
+services:
+  tailscale:
+    image: tailscale/tailscale:latest
+    container_name: muster-tailscale
+    hostname: ${TS_HOSTNAME:-muster}
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY in .env}
+      TS_HOSTNAME: ${TS_HOSTNAME:-muster}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"            # no /dev/net/tun or extra capabilities needed
+      TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
+    volumes:
+      - ./tailscale:/var/lib/tailscale
+    ports:
+      - "${PORT:-39417}:39417"        # the LAN port moves here, because muster now uses this network
+  muster:
+    network_mode: service:tailscale
+    ports: !reset []
+    depends_on: [tailscale]

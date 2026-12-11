@@ -1,0 +1,214 @@
+# Muster design
+
+This is the single source of truth for what Muster is, why it works the way it does, and how it is built. The visual system has its own file, [UI.md](UI.md). If code and this file disagree, fix one of them in the same change.
+
+## 1. Intent
+
+Muster is a single-pane management system for one person's homelab. It answers three questions on its first screen:
+
+1. How much of the lab is inside policy right now?
+2. What is overdue, and what is due next?
+3. What changed, and is everything backed up?
+
+From the same screens the owner can act: update, reboot, roll back, snapshot and back up. The phone app does the same from anywhere.
+
+The concept comes from [brundles55/patch-watch](https://github.com/brundles55/patch-watch). Muster keeps its good ideas and replaces its scoring, collection stack and UI (section 14).
+
+**Owner and environment.** Jared, a cyber operations NCO, runs a two-node Proxmox 9 cluster (pve1, pve2), TrueNAS SCALE with Docker apps (Immich, Nextcloud, Jellyfin, an arr stack, Dispatcharr, Portainer), Home Assistant, a UniFi gateway (site `craftynetworks`), and VPSs on Linode (`public-servr`, `ubuntu-us-central`) and RackNerd (`tinbadger-vps`, the Nginx Proxy Manager edge). Domains are in Cloudflare and the tailnet is Tailscale. He uses a Galaxy Z Fold, so the app and the web UI must work on the cover screen and unfolded. Leave out a powered-off Linode and the work-only GX10 boxes: neither is part of the lab.
+
+**Non-goals.** Muster is not a SIEM, a log store, a general monitoring stack or a remote shell. It never runs free-form commands.
+
+## 2. Status
+
+Design stage. No application code exists yet. What exists:
+
+- The design canvas, with every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1>
+- This file, [UI.md](UI.md), the README (written as the finished user guide), `compose.yaml`, `compose.tailscale.yaml` and `install.sh` (validated with `bash -n`, shellcheck and `docker compose config`).
+
+## 3. Project conventions
+
+- One branch, `main`. Commit and push straight to it; there are no feature branches or pull requests to merge.
+- American spelling everywhere: code, comments, UI copy and docs.
+- Plain sentences in docs and UI copy. No marketing words and no "this, not that" phrasing.
+- Self-hosting: one-line install, update, down, up, cleanup, backup, restore and uninstall; installs into `~/muster`; the port is 39417; required setup happens in first-launch onboarding, not in config files.
+- Build only what the owner asks for. If something is unclear, ask.
+
+## 4. Architecture
+
+| Part | Choice | Why |
+|---|---|---|
+| Server | One Go binary with SQLite (WAL), static build, Alpine image | Small, one file to back up, the same stack as Burrow so code can be shared |
+| Web UI | Server-rendered HTML with small vanilla JS modules, no build step | Fast on a phone over the bridge, nothing to keep patched |
+| Phone app | Native Android (Kotlin, Jetpack Compose), adaptive layouts | Burrow's `android/shared` channel client is reused as is |
+| Off-network | Burrow's device channel plus a tethersys bridge (section 11) | No open ports, end-to-end encrypted, already proven in Burrow |
+| Collection | Pull from APIs and over SSH; no agents (section 5) | The lab is hypervisors, a NAS appliance, containers and network gear |
+
+**Scheduler.** The official **muster** runs daily at 06:00 local time and records the posture number. Collectors also run on their own intervals (section 5). New flaw data is matched every night, and every finding is re-matched against all inventory every week, so a machine that changed is checked against older flaws too.
+
+**Data model (SQLite).**
+
+| Table | Holds |
+|---|---|
+| `assets` | One row per asset: name, kind, tier, weight, parent (a TrueNAS app's host), how it is reached, maintenance window |
+| `observations` | Raw facts from collectors, with source and time. Never edited, pruned after 90 days |
+| `findings` | Open and closed findings: asset, kind, severity, KEV flag, fix released at, due at, state, closed at, closed by evidence |
+| `exceptions` | Accepted risks: finding, reason, expires (90 days at most) |
+| `baseline` | Accepted drift items per asset (ports, users, keys, autostart) |
+| `review` | Drift that differs from the baseline, waiting for a decision. Never scored |
+| `musters` | One row per day: posture value and the inputs that produced it |
+| `actions` | Every action run: who, from where (web, phone at home, phone via bridge), safety net, result, rollback link |
+| `changes` | Every version change Muster saw, whoever made it, with old and new values and a rollback method |
+| `backups` | Backup and snapshot jobs per asset, last good run, target, retention |
+| `devices` | Paired phones (Burrow's schema) |
+| `settings` | Policy windows, weights, muster time, silence limit, connector configs (secrets sealed) |
+
+## 5. Collection
+
+Every collector writes observations. Findings are derived from observations and close themselves when the next observation passes. Nobody closes a finding by hand.
+
+| Source | How | Gives |
+|---|---|---|
+| Proxmox | API token, read plus a small action role | Node package updates, running vs installed kernel, guests, backup task results, snapshots |
+| TrueNAS | API key | Release updates, app update availability and images, ZFS snapshots, replication results, boot environments |
+| UniFi | Network integration API key | Firmware updates, clients and new devices, port forwards, config backups |
+| Home Assistant | Long-lived token | `update.*` entities |
+| Nginx Proxy Manager | API | Proxy hosts (exposure) and certificate expiry |
+| Cloudflare | Read-only DNS token | Public records (exposure) |
+| Tailscale | API key | Device key expiry, client versions |
+| Docker hosts | Read-only socket proxy per host | Running images and digests |
+| Linux hosts (Proxmox nodes, VPSs, VMs) | SSH as `muster` with Muster's own key, locked to one report script by a forced command in `authorized_keys` | Pending packages, security packages, reboot required, unattended-upgrades state, listening ports, users, admins, SSH keys |
+| Flaw data | OSV, the Debian and Ubuntu security trackers, CISA KEV | Matches for packages and images. Distro trackers avoid false alarms where Debian backports a fix |
+| Images | Nightly Trivy scan of every running image digest | Flaws in container images |
+
+**Exposure** decides an asset's tier. An asset is internet-facing when an NPM proxy host, a Cloudflare record or a UniFi port forward points at it. The owner can override any tier.
+
+**Unknown is never green.** An asset that has not reported since the last muster has no answer; after 48 hours of silence it counts as out of policy, unless it has a maintenance entry with an end date.
+
+## 6. Scoring
+
+The headline is **posture**: the weighted share of assets inside their fix windows.
+
+```
+posture = Σ(weight × credit) ÷ Σ weight
+```
+
+**Weights by tier.** Internet-facing 3, core infrastructure 2, internal 1. Editable in Policy.
+
+**Credit per asset.**
+
+| Credit | When |
+|---|---|
+| 1 | Nothing overdue, and reported since the last muster |
+| 0.5 | Only medium, low or hygiene items overdue |
+| 0 | A KEV, critical or high item overdue, or silent past the limit |
+
+**Fix windows, in days, starting when a fix is released** (not when the flaw is published):
+
+| Severity | Internet-facing | Core | Internal |
+|---|---|---|---|
+| Known exploited (KEV) | 2 | 3 | 7 |
+| Critical | 3 | 7 | 14 |
+| High | 7 | 14 | 30 |
+| Medium | 30 | 30 | 60 |
+| Low | 90 | 90 | off |
+| Hygiene (reboot pending, certificate expiry, key expiry, backup past target) | 7 | 7 | 14 |
+
+**Rules that keep it stable.**
+
+- A finding inside its window costs nothing. The number moves only when a window ends or a fix lands.
+- A flaw with no fix released is listed as "watching" and never scored.
+- Drift (new port, user, key, device) goes to Review and never changes posture.
+- Switching a machine off cannot raise posture. Only a maintenance entry with an end date takes it out.
+- An accepted risk needs a reason and expires after 90 days at most. It counts as in policy and stays visible.
+- The official number is the one taken at the 06:00 muster. Trends use only those daily values; the live value is shown as "now".
+
+**Why not patch-watch's score.** It started at 100 and subtracted points per open item, capped per category. Alerts took points off until dismissed, so it jumped on every sweep; once four machines needed work a fifth cost nothing; and switched-off machines were left out, so turning one off raised the score. In a simulated week it changed 9 times between 69 and 85, while this model changed 4 times between 88 and 98, each change tied to a deadline or a fix.
+
+## 7. Findings, review, maintenance
+
+- **Finding lifecycle:** opened by evidence, due at release + window, overdue after that, closed by evidence. The asset page shows the suspense as a timeline: fix released, seen at muster, now, window ends.
+- **Review queue:** drift against the baseline. Each item is accepted into the baseline, named (a new device), or opened as a finding. Never scored.
+- **Maintenance:** an entry with a start and an end. While active, the asset is out of the count. When it ends without the asset reporting, it counts as silent. When it returns, return checks run (fresh report, scan, versions against the snapshot taken when the entry began).
+
+## 8. Actions
+
+Actions come from a fixed catalog. Each one names its platforms, its safety net and its health check.
+
+| Action | Safety net first | Health check |
+|---|---|---|
+| Update packages (apt) | Proxmox snapshot for a guest, provider backup for a VPS | Host answers SSH, services that were running are running |
+| Update an app or image | Record the current digest | Container healthy, HTTP check if set |
+| Reboot | Shows what goes down first | Host back and reporting |
+| Take snapshot / back up now / replicate now | None needed | Job result |
+| Roll back | Snapshot of the current state when possible | Same check as the update it undoes |
+
+**Safety rules.**
+
+- Every action that can't be undone, and every reboot, needs the asset's name typed. On the phone it also needs the phone's biometric prompt.
+- Restarting the host Muster runs on needs the phrase `restart muster`.
+- After an action, the health check has 10 minutes to pass. If it fails, Muster offers the rollback and asks before running it.
+- Every action is written to `actions` with where it came from.
+
+## 9. Changes and rollback
+
+Muster records every version change it sees, including ones made outside it (TrueNAS UI, unattended upgrades, UniFi auto-update), with old and new values. Each change carries the rollback method its platform allows:
+
+| Asset type | Rollback |
+|---|---|
+| Container or app image | Pin the previous digest and recreate |
+| Proxmox guest | Restore the snapshot taken before the change |
+| Proxmox node kernel | Pin the previous kernel and reboot |
+| TrueNAS release | Boot the previous boot environment |
+| VPS packages | Provider backup or snapshot, when one exists |
+| UniFi firmware | Not reversible; the config backup is listed instead |
+| Muster itself | `install.sh update <previous tag>`, plus `restore` of the pre-update backup |
+
+The Changes page shows updates per week (healthy vs rolled back), how updates run (snapshot, apply, health check, roll back on failure), and the history with filters: all, by Muster, outside Muster, can roll back.
+
+## 10. Backups and snapshots
+
+- **Protection table:** every asset's backup method, last good run, target and retention. Past target is a hygiene finding, so it feeds posture.
+- **Sources:** Proxmox backup jobs and snapshots, TrueNAS ZFS snapshots and replication, NPM config export, UniFi auto backup, and Muster's own database.
+- **Actions:** back up now, snapshot now, replicate now, roll back to a snapshot, delete a snapshot.
+- **Storage:** backup space used on the NAS, by source.
+- **Muster's own data:** a daily database copy to `/backups` (mapped to the NAS through `compose.override.yaml`), keeping 14 days.
+
+## 11. Remote access: the Burrow model
+
+Muster uses the same system as Burrow (`xattribution/burrow`), so the phone keeps full control off-network without opening a port. Reuse Burrow's code rather than rewriting it: `devchan.go`, `devices.go`, `tether.go`, the `tether/` crate pinned to a tethersys revision, and `android/shared`. Burrow's `docs/DESIGN.md` sections 16 and 16c hold the byte layouts and tests.
+
+1. **Pairing.** The web UI shows a one-time code (10 minutes) as a QR code. The app and server run ML-KEM-768 plus X25519, and both derive a device key. Nothing reusable is ever sent.
+2. **Channel.** Every request goes over `POST /api/d` with a per-session key, sealed in AES-256-GCM segments, with replay protection. Inside, it runs as the device's user through an allowlist of handlers.
+3. **Addresses.** On Wi-Fi the app tries the home address first; elsewhere it tries the bridge. It trusts Muster's self-signed certificate only by its pin.
+4. **Bridge.** `muster-tether serve` is a tethersys node (relays, DNS, DHT, mDNS) that forwards to one loopback listener in Muster. It is off by default and turned on under Settings → Remote access. Phones get a one-use invite through the channel. Removing a phone cuts it off at once, even on an open connection.
+
+**Muster's allowlist** for the channel: read everything, plus the action catalog. Policy, connectors, users and devices are managed only in the web UI. Dangerous actions from the phone need the typed name and the biometric prompt.
+
+**Tailscale** is a separate, optional transport for the web UI (section 12). Muster never configures Tailscale Serve or Funnel.
+
+## 12. Deployment
+
+- **Image:** `ghcr.io/xattribution/muster`, multi-arch (amd64, arm64), tagged `latest`, semver and `sha-<commit>`. The healthcheck is `muster healthcheck`.
+- **install.sh:** `install`, `update [version]`, `up`, `down`, `cleanup`, `backup`, `restore <file>`, `tailscale <auth-key>|off`, `status`, `logs`, `uninstall`. It keeps edits to `compose.yaml` by writing `compose.yaml.new` instead, and points users to `compose.override.yaml`.
+- **Tailscale overlay:** `compose.tailscale.yaml` adds a `tailscale` container in userspace mode, and Muster joins its network (`network_mode: service:tailscale`). The LAN port moves to that container. `install.sh tailscale` writes `COMPOSE_FILE` and `TS_AUTHKEY` into `.env`.
+- **Secrets:** connector secrets are sealed with a key in `state/` (mode 0600). `.env` is mode 0600. Agent and collector keys never leave `state/`.
+
+## 13. Phone app
+
+- **Cover screen:** large title, posture card, "Needs you" list with swipe actions, "Coming up", and a bottom navigation bar: Home, Assets, Backups, Review, Policy.
+- **Unfolded:** navigation rail, findings grouped by urgency (overdue, due in 72 h, open), and the selected item's detail beside it. The main action sits at the bottom.
+- **Confirmations:** bottom sheets that list what goes down, ask for the typed name, and put the red button next to Cancel.
+- **Connection state:** a small line under the title says how the phone is connected (home, or away through the bridge).
+- **Notifications:** one when a finding enters its last 72 hours, one when it goes overdue, one when a backup misses its target, one when an action finishes.
+
+## 14. From patch-watch
+
+**Kept:** unknown is never green; findings close themselves on passing evidence; KEV goes to the top; maintenance windows with return checks; a fixed action catalog with typed confirmation; a read-only status export for assistants (`/export`, read-only, for Claude sessions and MCP).
+
+**Replaced:** the subtract-from-100 score (section 6); Fleet, MySQL, Redis and an agent on every host (section 5); the hand-maintained BIOS baseline; the glow, gradient and card-grid UI (UI.md).
+
+## 15. Open questions
+
+- Which Linux hosts get the `muster` SSH user first.
+- Whether VPS rollback should rely on provider backups or on snapshots Muster triggers through the provider API.
+- iPhone app timing (Burrow's roadmap puts the shared iOS core first).
