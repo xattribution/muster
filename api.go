@@ -136,6 +136,11 @@ func (a *App) apiTool(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	a.runToolHTTP(w, r, full)
+}
+
+// runToolHTTP runs the tool named in the path for the REST API and the phone channel.
+func (a *App) runToolHTTP(w http.ResponseWriter, r *http.Request, full bool) {
 	name := r.PathValue("tool")
 	t, found := toolByName(name)
 	if !found {

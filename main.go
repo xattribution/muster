@@ -157,6 +157,10 @@ func serve(cfg Config) error {
 		log.Printf("first launch: open https://<this server>%s and enter the setup key %s", cfg.Addr, app.setupKey())
 	}
 	go app.scheduler(ctx)
+	if app.st.get("tether_on") == "1" {
+		app.tether.set(true)
+	}
+	defer app.tether.stop()
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err

@@ -20,6 +20,9 @@ import (
 )
 
 type App struct {
+	dev     *devState
+	devMux  http.Handler
+	tether  *tether
 	cfg     Config
 	st      *Store
 	certs   *certSource
@@ -29,8 +32,10 @@ type App struct {
 }
 
 func newApp(cfg Config, st *Store, certs *certSource) *App {
-	a := &App{cfg: cfg, st: st, certs: certs, logins: newLimiter(), running: newKeyLock()}
+	a := &App{cfg: cfg, st: st, certs: certs, logins: newLimiter(), running: newKeyLock(), dev: newDevState()}
 	a.tmpl = parseTemplates()
+	a.devMux = a.deviceRoutes()
+	a.tether = newTether(a)
 	return a
 }
 
@@ -142,6 +147,13 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/{tool}", a.apiTool)
 	mux.HandleFunc("POST /api/v1/{tool}", a.apiTool)
 	mux.HandleFunc("/mcp", a.mcpHTTP)
+	mux.HandleFunc("POST /api/d/pair", a.handlePair)
+	mux.HandleFunc("POST /api/d/hello", a.handleHello)
+	mux.HandleFunc("POST /api/d", a.handleTunnel)
+	mux.HandleFunc("POST /settings/pair", a.requireUser(a.pairPost))
+	mux.HandleFunc("GET /settings/pair/{id}", a.requireUser(a.pairStatus))
+	mux.HandleFunc("POST /settings/devices/{id}/remove", a.requireUser(a.deviceRemove))
+	mux.HandleFunc("POST /settings/tether", a.requireUser(a.tetherPost))
 	mux.HandleFunc("POST /settings/conns/{id}/run", a.requireUser(a.connRun))
 	mux.HandleFunc("POST /settings/conns/{id}/delete", a.requireUser(a.connDelete))
 	mux.HandleFunc("POST /muster", a.requireUser(func(w http.ResponseWriter, r *http.Request) {
@@ -769,6 +781,9 @@ func (a *App) policyPost(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 type SettingsView struct {
+	Devices  []Device
+	Pair     *PairStart
+	Tether   tetherStatus
 	Tokens   []APIToken
 	NewToken string
 	Host     string
@@ -786,7 +801,11 @@ func (a *App) settingsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) renderSettings(w http.ResponseWriter, r *http.Request, newToken string) {
-	v := SettingsView{Conns: a.st.conns(), Tiers: tiers, Labels: tierLabel, Tokens: a.st.tokens(), NewToken: newToken, Host: r.Host}
+	a.renderSettingsWith(w, r, newToken, nil)
+}
+
+func (a *App) renderSettingsWith(w http.ResponseWriter, r *http.Request, newToken string, pair *PairStart) {
+	v := SettingsView{Devices: a.devices(), Pair: pair, Tether: a.tether.status(), Conns: a.st.conns(), Tiers: tiers, Labels: tierLabel, Tokens: a.st.tokens(), NewToken: newToken, Host: r.Host}
 	v.HasWiki = a.st.getJSON("wiki_sync", &v.Wiki)
 	if s, err := sshSigner(a.cfg.StateDir); err == nil {
 		v.PubKey = strings.TrimSpace(string(sshAuthorizedKey(s))) + " muster"
@@ -1024,4 +1043,33 @@ func (a *App) tokenRevoke(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	a.st.revokeToken(id)
 	back(w, r, "/settings#tokens", "ok", "Token revoked.")
+}
+
+func (a *App) pairPost(w http.ResponseWriter, r *http.Request) {
+	p, err := a.startPairing(r)
+	if err != nil {
+		back(w, r, "/settings#phones", "err", err.Error())
+		return
+	}
+	a.renderSettingsWith(w, r, "", &p)
+}
+
+func (a *App) deviceRemove(w http.ResponseWriter, r *http.Request) {
+	a.removeDevice(r.PathValue("id"))
+	back(w, r, "/settings#phones", "ok", "Phone removed.")
+}
+
+func (a *App) tetherPost(w http.ResponseWriter, r *http.Request) {
+	on := r.FormValue("on") == "1"
+	if on {
+		a.st.set("tether_on", "1")
+	} else {
+		a.st.set("tether_on", "")
+	}
+	a.tether.set(on)
+	msg := "Reach from anywhere is off."
+	if on {
+		msg = "Reach from anywhere is starting."
+	}
+	back(w, r, "/settings#phones", "ok", msg)
 }

@@ -95,6 +95,30 @@
 </div>
 </section>
 
+<section id="phones">
+<h2 class="sec">Phones<button class="btn info" type="button" aria-label="About phones" title="Pair the Muster app by scanning the code. Everything between the phone and Muster is end-to-end encrypted with post-quantum keys. Reach from anywhere lets paired phones reach Muster away from home over tethersys, with no port forwarding.">i</button></h2>
+<div class="row">
+<div class="pane col-main">
+{{if $d.Pair}}<div class="line" style="flex-wrap: wrap; gap: 16px; align-items: flex-start" id="pairing" data-pair="{{$d.Pair.ID}}">
+<img src="{{$d.Pair.QR}}" alt="Pairing code" width="240" height="240" style="border-radius: 12px; background: #fff">
+<div class="grow" style="display: flex; flex-direction: column; gap: 8px; min-width: 220px">
+<span class="b">Scan with the Muster app</span>
+<span class="small muted" data-pair-status>Works once, for 10 minutes. Home address {{$d.Pair.LAN}}</span>
+</div></div>{{end}}
+{{if not $d.Devices}}<div class="empty">No phones paired.</div>{{end}}
+{{range $d.Devices}}<div class="line"><span class="grow"><span class="b">{{.Name}}</span> <span class="small faint">{{.Model}}{{if .LastSeen}}, seen {{ago .LastSeen}}{{if eq .LastVia "tether"}} from anywhere{{end}}{{end}}</span></span>
+<form method="post" action="/settings/devices/{{.ID}}/remove"><button class="btn" type="submit" style="color: var(--bad)">Remove</button></form></div>{{end}}
+</div>
+<div class="pane col-side" style="max-width: 520px">
+<form method="post" action="/settings/pair" class="line"><span class="grow">Pair a phone</span><button class="btn pri" type="submit">Show code</button></form>
+<form method="post" action="/settings/tether" class="line">
+<span class="grow">Reach from anywhere<br><span class="small faint">{{if $d.Tether.Running}}{{if $d.Tether.Online}}Online{{else}}Starting{{end}}, {{$d.Tether.Devices}} {{if eq $d.Tether.Devices 1}}phone{{else}}phones{{end}}{{else if $d.Tether.On}}Starting{{else if not $d.Tether.Available}}Not available in this build{{else}}Off{{end}}</span></span>
+{{if $d.Tether.On}}<input type="hidden" name="on" value="0"><button class="btn" type="submit">Turn off</button>{{else}}<input type="hidden" name="on" value="1"><button class="btn pri" type="submit" {{if not $d.Tether.Available}}disabled{{end}}>Turn on</button>{{end}}
+</form>
+</div>
+</div>
+</section>
+
 <section id="tokens">
 <h2 class="sec">Agents and API<button class="btn info" type="button" aria-label="About agent access" title="MCP: https://{{$d.Host}}/mcp. REST: https://{{$d.Host}}/api/v1. Send Authorization: Bearer with a token. Read tokens see everything but change nothing; full tokens can add connections, set tiers, maintenance and accept risk. On the Docker host, docker exec -i muster muster mcp gives full access over stdio with no token.">i</button></h2>
 <div class="row">
