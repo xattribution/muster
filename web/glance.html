@@ -1,0 +1,63 @@
+{{define "meter"}}{{if .}}<div class="meter"><div class="bar"><span {{if .Bad}}class="bad"{{end}} style="width: {{.Width}}"></span></div><span class="v" {{if .Bad}}style="color: var(--bad)"{{end}}>{{.Text}}</span></div>{{else}}<span class="faint">—</span>{{end}}{{end}}
+{{define "content"}}{{$d := .Data}}
+<main>
+<section>
+<h1 class="sec">Hosts<button class="btn info" type="button" aria-label="About these numbers" title="CPU is the 5-minute load as a share of cores. A bar turns red at 90%. Values are from each host's latest report.">i</button></h1>
+{{if $d.Rows}}<div class="pane narrow">
+{{range $d.Rows}}<a class="gl" href="/assets/{{.Asset.ID}}">
+<div class="gl-top"><span class="b">{{.Asset.Name}}</span>{{if .Silent}}<span class="small" style="color: var(--bad)">Not answering</span>{{else if .Failed}}<span class="small" style="color: var(--bad)">{{.Failed}} failed</span>{{else if .Containers}}<span class="small faint">{{.Containers}} containers</span>{{end}}</div>
+<div class="gl-m"><span class="small faint">CPU</span>{{template "meter" .CPU}}</div>
+<div class="gl-m"><span class="small faint">Memory</span>{{template "meter" .Mem}}</div>
+<div class="gl-m"><span class="small faint">Disk</span>{{template "meter" .Disk}}</div>
+</a>{{end}}
+</div>{{end}}
+<div class="pane scroll wide">
+{{if not $d.Rows}}<div class="empty">Nothing reporting yet.</div>{{else}}
+<table class="t" style="min-width: 980px">
+<thead><tr><th scope="col" style="width: 16%">Asset</th><th scope="col" style="width: 15%">CPU</th><th scope="col" style="width: 19%">Memory</th><th scope="col" style="width: 17%">Fullest disk</th><th scope="col" style="width: 10%">Containers</th><th scope="col" class="r" style="width: 7%">Sessions</th><th scope="col" class="r" style="width: 8%">Failed units</th><th scope="col" class="r" style="width: 8%">Up</th></tr></thead>
+<tbody>
+{{range $d.Rows}}<tr>
+<td style="white-space: nowrap"><a class="b" style="text-decoration: none" href="/assets/{{.Asset.ID}}">{{.Asset.Name}}</a><div class="small faint">{{if .Silent}}<span style="color: var(--bad)">Not answering</span>{{else if .GPU}}GPU {{.GPU}}{{else}}{{.Asset.Label}}{{end}}</div></td>
+<td>{{template "meter" .CPU}}</td>
+<td>{{template "meter" .Mem}}</td>
+<td>{{template "meter" .Disk}}{{if .DiskName}}<div class="small faint id">{{.DiskName}}</div>{{end}}</td>
+<td class="muted">{{if .Containers}}{{.Containers}} up{{else}}—{{end}}</td>
+{{if .Sessions}}<td class="r b">{{.Sessions}}</td>{{else}}<td class="r faint">0</td>{{end}}
+{{if .Failed}}<td class="r b" style="color: var(--bad)">{{.Failed}}</td>{{else}}<td class="r faint">0</td>{{end}}
+<td class="r muted">{{if .Uptime}}{{.Uptime}}{{else}}—{{end}}</td>
+</tr>{{end}}
+</tbody>
+</table>{{end}}
+</div>
+</section>
+
+<div class="row">
+<section class="col-main">
+<h2 class="sec">Served on the network<span class="legend">{{len $d.Served}} listeners</span></h2>
+<div class="pane" style="max-height: 520px; overflow-y: auto">
+{{if not $d.Served}}<div class="empty">No listeners reported.</div>{{else}}
+<table class="t">
+<thead><tr><th scope="col" style="width: 30%">Asset</th><th scope="col" style="width: 15%">Port</th><th scope="col" style="width: 15%">Protocol</th><th scope="col" style="width: 40%">Process</th></tr></thead>
+<tbody>{{range $d.Served}}<tr><td class="b" style="white-space: nowrap">{{.Asset}}</td><td class="id">{{.Port}}</td><td class="muted">{{.Proto}}</td><td class="muted">{{.Proc}}</td></tr>{{end}}</tbody>
+</table>{{end}}
+</div>
+</section>
+<div class="col-side" style="max-width: 520px; display: flex; flex-direction: column; gap: 24px">
+<section>
+<h2 class="sec">Signed in now</h2>
+<div class="pane">
+{{if not $d.Sessions}}<div class="empty">Nobody is signed in to a host.</div>{{end}}
+{{range $d.Sessions}}<div class="line"><div class="grow"><div><span class="b">{{.S.User}}</span> on {{.Asset}}</div><div class="small faint">{{if .S.From}}from {{.S.From}}, {{end}}since {{.S.Since}}</div></div></div>{{end}}
+</div>
+</section>
+<section>
+<h2 class="sec">Failed services</h2>
+<div class="pane">
+{{if not $d.Failed}}<div class="empty">No failed services.</div>{{end}}
+{{range $d.Failed}}<div class="line"><span class="grow id" style="color: var(--bad)">{{.Unit}}</span><span class="small faint">{{.Asset}}</span></div>{{end}}
+</div>
+</section>
+</div>
+</div>
+</main>
+{{end}}

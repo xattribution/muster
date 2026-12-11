@@ -1,3 +1,4 @@
+{{define "meter"}}{{if .}}<div class="meter"><div class="bar"><span {{if .Bad}}class="bad"{{end}} style="width: {{.Width}}"></span></div><span class="v" {{if .Bad}}style="color: var(--bad)"{{end}}>{{.Text}}</span></div>{{end}}{{end}}
 {{define "content"}}{{$d := .Data}}{{$a := $d.A}}
 <main>
 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px">
@@ -47,23 +48,61 @@
 </details>{{end}}{{end}}
 </section>
 
-{{if $d.Host}}
+{{if $d.Host}}{{$h := $d.Host}}
 <section>
 <h2 class="sec">Host</h2>
 <div class="pane">
-<div class="line"><span class="grow muted">System</span><span>{{$d.Host.OS}}</span></div>
-<div class="line"><span class="grow muted">Running kernel</span><span class="id" {{if ne $d.Host.KernelRunning $d.Host.KernelInstalled}}style="text-decoration: line-through; color: var(--ink-3)"{{end}}>{{$d.Host.KernelRunning}}</span>{{if and $d.Host.KernelInstalled (ne $d.Host.KernelRunning $d.Host.KernelInstalled)}}<span class="id" style="color: var(--ok)">{{$d.Host.KernelInstalled}}</span>{{end}}</div>
-<div class="line"><span class="grow muted">Pending packages</span><span class="b">{{$d.Host.Pending}}</span></div>
-<div class="line"><span class="grow muted">Automatic security updates</span><span>{{if $d.Host.Unattended}}On{{else}}Off{{end}}</span></div>
-{{range $d.Host.Security}}<div class="line"><span class="grow muted">Security update</span><span class="id">{{.}}</span></div>{{end}}
+<div class="line"><span class="grow muted">System</span><span>{{$h.OS}}</span></div>
+<div class="line"><span class="grow muted">Kernel</span><span class="id" {{if and $h.KernelInstalled (ne $h.KernelRunning $h.KernelInstalled)}}style="text-decoration: line-through; color: var(--ink-3)"{{end}}>{{$h.KernelRunning}}</span>{{if and $h.KernelInstalled (ne $h.KernelRunning $h.KernelInstalled)}}<span class="id" style="color: var(--ok)">{{$h.KernelInstalled}}</span>{{end}}</div>
+{{if $h.CPUs}}<div class="line"><span class="grow muted">CPU, 5-minute load</span>{{template "meter" (meterOf $h.CPUPct)}}</div>
+<div class="line"><span class="grow muted">Memory</span>{{template "meter" (meterOf $h.MemPct)}}</div>
+{{range $h.Disks}}<div class="line"><span class="grow muted">Disk <span class="id">{{.Mount}}</span> <span class="faint small">{{.FS}}</span></span>{{template "meter" (meterOf .Pct)}}</div>{{end}}
+{{if $h.GPU}}<div class="line"><span class="grow muted">GPU</span><span>{{$h.GPU}}</span></div>{{end}}
+<div class="line"><span class="grow muted">Up</span><span>{{span $h.Uptime}}</span></div>{{end}}
+<div class="line"><span class="grow muted">Pending packages</span><span class="b">{{$h.Pending}}</span></div>
+<div class="line"><span class="grow muted">Automatic security updates</span><span>{{if $h.Unattended}}On{{else}}Off{{end}}</span></div>
+<div class="line"><span class="grow muted">Services running</span><span>{{$h.ServicesRunning}}</span>{{range $h.ServicesFailed}}<span class="k k-over">{{.}}</span>{{end}}</div>
+{{range $h.Security}}<div class="line"><span class="grow muted">Security update</span><span class="id">{{.}}</span></div>{{end}}
+</div>
+</section>
+{{if $h.Containers}}
+<section>
+<h2 class="sec">Containers<span class="legend">{{$h.Running}} of {{len $h.Containers}} running</span></h2>
+<div class="pane scroll">
+<table class="t" style="min-width: 640px">
+<thead><tr><th scope="col" style="width: 24%">Container</th><th scope="col" style="width: 30%">Image</th><th scope="col" style="width: 20%">State</th><th scope="col" style="width: 26%">Ports</th></tr></thead>
+<tbody>{{range $h.Containers}}<tr><td class="b">{{.Name}}</td><td class="id muted">{{.Image}}</td><td><span class="k {{if eq .State "running"}}k-ok{{else}}k-open{{end}}">{{.Status}}</span></td><td class="small muted">{{.Ports}}</td></tr>{{end}}</tbody>
+</table>
+</div>
+</section>
+{{end}}
+{{if $h.Listeners}}
+<section>
+<h2 class="sec">Listening<span class="legend">{{len $h.Listeners}} {{if eq (len $h.Listeners) 1}}socket{{else}}sockets{{end}}</span></h2>
+<div class="pane">
+<table class="t">
+<thead><tr><th scope="col" style="width: 18%">Port</th><th scope="col" style="width: 16%">Protocol</th><th scope="col" style="width: 30%">Address</th><th scope="col" style="width: 36%">Process</th></tr></thead>
+<tbody>{{range $h.Listeners}}<tr><td class="id b">{{.Port}}</td><td class="muted">{{.Proto}}</td><td class="id muted">{{.Addr}}</td><td class="muted">{{.Proc}}</td></tr>{{end}}</tbody>
+</table>
+</div>
+</section>
+{{end}}
+<section>
+<h2 class="sec">Sessions</h2>
+<div class="pane">
+{{if not $h.Sessions}}<div class="line"><span class="grow muted">Nobody signed in now</span></div>{{end}}
+{{range $h.Sessions}}<div class="line"><span class="grow"><span class="b">{{.User}}</span> {{if .From}}from {{.From}}{{else}}on {{.TTY}}{{end}}</span><span class="small faint">since {{.Since}}</span></div>{{end}}
+{{range $h.Logins}}<div class="line"><span class="grow muted">{{.User}} from {{.From}}</span><span class="small faint">{{.When}}</span></div>{{end}}
 </div>
 </section>
 {{end}}
 {{if $d.Guest}}
 <section>
-<h2 class="sec">Backups</h2>
+<h2 class="sec">Proxmox guest</h2>
 <div class="pane">
 <div class="line"><span class="grow muted">Guest</span><span>{{$d.Guest.Type}} {{$d.Guest.VMID}} on {{$d.Guest.Node}}</span></div>
+<div class="line"><span class="grow muted">CPU</span>{{template "meter" (meterOf $d.Guest.CPUPct)}}</div>
+<div class="line"><span class="grow muted">Memory</span>{{template "meter" (meterOf $d.Guest.MemPct)}}</div>
 <div class="line"><span class="grow muted">Last good backup</span><span class="b">{{if $d.Guest.LastBackup}}{{clock $d.Guest.LastBackup}}{{else}}None found{{end}}</span></div>
 <div class="line"><span class="grow muted">Backups kept</span><span>{{$d.Guest.Backups}}</span></div>
 </div>
@@ -92,6 +131,29 @@
 </div>
 
 <aside class="col-side" style="display: flex; flex-direction: column; gap: 24px">
+{{if $d.Wiki}}
+<section>
+<h2 class="sec">Wiki{{if $d.WikiLink}}<a class="btn" href="{{$d.WikiLink}}" style="margin-left: auto; font-size: 13px">Open in Obsidian</a>{{end}}</h2>
+<div class="pane">
+{{if $d.Wiki.Role}}<div class="line"><span class="grow muted">Role</span><span>{{$d.Wiki.Role}}</span></div>{{end}}
+{{if $d.Wiki.IP}}<div class="line"><span class="grow muted">Address</span><span class="id">{{$d.Wiki.IP}}</span></div>{{end}}
+{{if $d.Wiki.Status}}<div class="line"><span class="grow muted">Status</span><span>{{$d.Wiki.Status}}</span></div>{{end}}
+{{if $d.Wiki.Updated}}<div class="line"><span class="grow muted">Note updated</span><span>{{$d.Wiki.Updated}}</span></div>{{end}}
+{{if $d.Wiki.Summary}}<div class="line"><span class="muted">{{$d.Wiki.Summary}}</span></div>{{end}}
+</div>
+</section>
+{{end}}
+{{if $d.Node}}
+<section>
+<h2 class="sec">Node</h2>
+<div class="pane">
+<div class="line"><span class="grow muted">CPU</span>{{template "meter" (meterOf $d.Node.CPUPct)}}</div>
+<div class="line"><span class="grow muted">Memory</span>{{template "meter" (meterOf $d.Node.MemPct)}}</div>
+<div class="line"><span class="grow muted">Running guests</span><span>{{$d.Node.Guests}}</span></div>
+<div class="line"><span class="grow muted">Up</span><span>{{span $d.Node.Uptime}}</span></div>
+</div>
+</section>
+{{end}}
 <section>
 <h2 class="sec">Settings</h2>
 <div class="pane">

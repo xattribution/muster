@@ -24,7 +24,8 @@
 <div class="pane pad" style="display: flex; flex-direction: column; gap: 16px">
 <div>
 <div class="small faint" style="margin-bottom: 8px">1. On the host, paste this once. It adds a <span class="id">muster</span> user whose key can only run the read-only report.</div>
-<pre class="code">{{$d.Install}}</pre>
+<pre class="code" id="install">{{$d.Install}}</pre>
+<button class="btn" type="button" style="align-self: flex-start" data-copy="install">Copy setup</button>
 </div>
 <form method="post" action="/settings/conns" style="display: flex; flex-direction: column; gap: 12px">
 <div class="small faint">2. Then add it here.</div>
@@ -65,6 +66,35 @@
 </div>
 </section>
 </div>
+<section>
+<h2 class="sec">Obsidian wiki<button class="btn info" type="button" aria-label="About the wiki connection" title="Muster reads the host notes in the hosts folder and matches them to assets by muster:, hostname: or file name. It writes a status note per asset into its own folder and never edits the wiki's notes.">i</button></h2>
+<div class="row">
+<form method="post" action="/settings/conns" class="pane pad col-main" style="display: flex; flex-direction: column; gap: 12px">
+<input type="hidden" name="kind" value="obsidian">
+<div style="display: flex; gap: 12px; flex-wrap: wrap">
+<label class="field grow">Name<input name="name" required value="wiki"></label>
+<label class="field grow">Local REST API address<input name="url" required placeholder="https://192.168.5.30:27124"></label>
+<label class="field grow">API key<input name="secret" type="password" required autocomplete="off"></label>
+</div>
+<div style="display: flex; gap: 12px; flex-wrap: wrap">
+<label class="field grow">Hosts folder<input name="folder" required value="03 Areas/Homelab/Hosts"></label>
+<label class="field grow">Folder for Muster's notes<input name="out" required value="03 Areas/Homelab/Muster"></label>
+<label class="field grow">Vault name, for links<input name="vault" placeholder="Vault"></label>
+</div>
+<button class="btn pri" type="submit" style="align-self: flex-start">Add and sync</button>
+</form>
+{{if $d.HasWiki}}
+<div class="pane col-side" style="max-width: 520px">
+<div class="line"><span class="grow">Last sync</span><span class="muted">{{clock $d.Wiki.At}}</span></div>
+<div class="line"><span class="grow">Host notes matched</span><span class="b">{{$d.Wiki.Matched}}</span></div>
+<div class="line"><span class="grow">Status notes written</span><span>{{$d.Wiki.Written}}</span></div>
+<div class="line" style="flex-wrap: wrap"><span class="grow">In the wiki, not in Muster</span><span class="small muted">{{range $i, $n := $d.Wiki.WikiOnly}}{{if $i}}, {{end}}{{$n}}{{else}}None{{end}}</span></div>
+<div class="line" style="flex-wrap: wrap"><span class="grow">In Muster, no host note</span><span class="small muted">{{range $i, $n := $d.Wiki.Undocumented}}{{if $i}}, {{end}}{{$n}}{{else}}None{{end}}</span></div>
+</div>
+{{end}}
+</div>
+</section>
+
 <section>
 <h2 class="sec">Account</h2>
 <div class="pane"><div class="line"><span class="grow">Signed in</span><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form></div></div>

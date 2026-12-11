@@ -74,11 +74,14 @@ Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 
 | Screen | Primary content |
 |---|---|
 | Overview | Posture card, suspense chart, status board by tier, due next, review |
-| Asset | Header with status and actions, facts row, suspense timeline, what changes, findings, history with time-to-update chart |
+| Glance | Hosts table (CPU, memory and fullest-disk meters, containers up, sessions, failed units, uptime), served on the network, signed in now, failed services. On the cover screen the table becomes a list with three meters per host |
+| Asset | Header with status and actions, facts row, suspense timeline, what changes, findings, host (meters per disk), containers, listening, sessions, wiki card, node card, history with time-to-update chart |
 | Changes | Updates per week, how updates run, history with rollback buttons |
 | Backups | Protection table, backup storage, snapshots with roll back |
 | Policy | Fix window table (tinted by urgency), asset credit, clock, weights, exposure sources |
 | Settings | Side list of setting groups with a solid selected item. Remote access holds Tailscale (status tag, machine name, tailnet address, key expiry, switches, first-time sign-in link with a QR code) and the phone bridge (switch, paired phones, pairing code) |
+
+**Meters.** A meter is a 72 px track in `--fill` with a neutral `--ink-2` fill and its value beside it. It turns `--bad` red at 90% and at no other point: utilization is not a status ladder, so there is no orange step.
 
 ## 7. Breakpoints and the Fold
 

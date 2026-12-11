@@ -54,4 +54,48 @@ awk -F: '$7 !~ /(nologin|false|sync|halt|shutdown)$/ {print $1":"$3":"$6}' /etc/
 done
 printf ']'
 admins=$(getent group sudo wheel admin 2>/dev/null | cut -d: -f4 | tr ',' '\n' | sed '/^$/d' | sort -u | paste -sd ',' -)
-printf ',"admins":"%s"}\n' "$(esc "$admins")"
+printf ',"admins":"%s"' "$(esc "$admins")"
+
+# quick-glance state: load, memory, disks, services, containers, sessions, GPU
+read -r l1 l5 l15 _ < /proc/loadavg
+mem_total=$(awk '/^MemTotal:/{print $2}' /proc/meminfo); mem_avail=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+swap_total=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo); swap_free=$(awk '/^SwapFree:/{print $2}' /proc/meminfo)
+printf ',"load":[%s,%s,%s],"cpus":%s,"mem_kb":[%s,%s],"swap_kb":[%s,%s]' "$l1" "$l5" "$l15" "$(nproc)" "${mem_total:-0}" "${mem_avail:-0}" "${swap_total:-0}" "${swap_free:-0}"
+printf ',"disks":['
+first=1
+df -PkT -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null | awk 'NR>1 {print $2, $3, $4, $7}' | while read -r fs size used mnt; do
+  case "$mnt" in /boot/efi|/snap/*|/run/*|/var/lib/docker/*) continue ;; esac
+  sep; printf '{"mount":"%s","fs":"%s","size_kb":%s,"used_kb":%s}' "$(esc "$mnt")" "$(esc "$fs")" "$size" "$used"
+done
+printf ']'
+running=0; failed=""
+if command -v systemctl >/dev/null; then
+  running=$(systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | wc -l)
+  failed=$(systemctl list-units --type=service --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}' | paste -sd ',' -)
+fi
+printf ',"services_running":%s,"services_failed":"%s"' "$running" "$(esc "$failed")"
+printf ',"containers":['
+first=1
+if command -v docker >/dev/null; then
+  docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | while IFS=$'\t' read -r n img state status ports; do
+    sep; printf '{"name":"%s","image":"%s","state":"%s","status":"%s","ports":"%s"}' "$(esc "$n")" "$(esc "$img")" "$(esc "$state")" "$(esc "$status")" "$(esc "$ports")"
+  done
+fi
+printf ']'
+printf ',"sessions":['
+first=1
+who 2>/dev/null | while read -r u tty d t rest; do
+  from=$(printf '%s' "$rest" | sed -n 's/.*(\(.*\)).*/\1/p')
+  sep; printf '{"user":"%s","tty":"%s","since":"%s %s","from":"%s"}' "$(esc "$u")" "$(esc "$tty")" "$(esc "$d")" "$(esc "$t")" "$(esc "$from")"
+done
+printf '],"logins":['
+first=1
+last -w -n 8 -i 2>/dev/null | awk 'NF>=7 && $1!="reboot" && $1!="wtmp" && $1!="" {print $1"\t"$3"\t"$4" "$5" "$6" "$7}' | while IFS=$'\t' read -r u from when; do
+  sep; printf '{"user":"%s","from":"%s","when":"%s"}' "$(esc "$u")" "$(esc "$from")" "$(esc "$when")"
+done
+printf ']'
+gpu=""
+if command -v nvidia-smi >/dev/null; then
+  gpu=$(nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1)
+fi
+printf ',"gpu":"%s"}\n' "$(esc "$gpu")"

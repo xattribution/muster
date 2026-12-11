@@ -31,15 +31,18 @@ type Conn struct {
 	TokenID string `json:"token_id,omitempty"` // Proxmox token id, user@realm!name
 	Secret  string `json:"secret,omitempty"`   // Proxmox token secret, TrueNAS API key
 	Pin     string `json:"pin,omitempty"`      // SHA-256 of the server's certificate or SSH host key, pinned on first contact
+	Folder  string `json:"folder,omitempty"`   // Obsidian: the wiki's hosts folder
+	Out     string `json:"out,omitempty"`      // Obsidian: Muster's own folder for status notes
+	Vault   string `json:"vault,omitempty"`    // Obsidian: vault name, for obsidian:// links
 
 	LastRun int64  `json:"-"`
 	LastOK  int64  `json:"-"`
 	LastErr string `json:"-"`
 }
 
-var connInterval = map[string]time.Duration{"ssh": 30 * time.Minute, "proxmox": 30 * time.Minute, "truenas": time.Hour}
+var connInterval = map[string]time.Duration{"ssh": 15 * time.Minute, "proxmox": 15 * time.Minute, "truenas": 30 * time.Minute, "obsidian": time.Hour}
 
-var connLabel = map[string]string{"ssh": "Linux host over SSH", "proxmox": "Proxmox VE", "truenas": "TrueNAS"}
+var connLabel = map[string]string{"ssh": "Linux host over SSH", "proxmox": "Proxmox VE", "truenas": "TrueNAS", "obsidian": "Obsidian wiki"}
 
 func (s *Store) conns() []Conn {
 	rows, err := s.db.Query(`SELECT id, kind, name, sealed, last_run, last_ok, last_err FROM connections ORDER BY kind, name COLLATE NOCASE`)
@@ -109,6 +112,16 @@ func (c Conn) validate() error {
 		if c.URL == "" || c.Secret == "" {
 			return errors.New("enter the address and an API key")
 		}
+	case "obsidian":
+		if c.URL == "" || c.Secret == "" {
+			return errors.New("enter the Local REST API address and its API key")
+		}
+		if _, err := cleanFolder(c.Folder); err != nil {
+			return errors.New("enter the wiki's hosts folder")
+		}
+		if _, err := cleanFolder(c.Out); err != nil {
+			return errors.New("enter a folder for Muster's notes")
+		}
 	default:
 		return errors.New("unknown connection kind")
 	}
@@ -119,7 +132,7 @@ func (c Conn) validate() error {
 
 type collector func(ctx context.Context, a *App, c *Conn) error
 
-var collectors = map[string]collector{"ssh": collectSSH, "proxmox": collectProxmox, "truenas": collectTrueNAS}
+var collectors = map[string]collector{"ssh": collectSSH, "proxmox": collectProxmox, "truenas": collectTrueNAS, "obsidian": collectObsidian}
 
 // runConn runs one connection now and records the outcome. A pin learned on first
 // contact is saved back into the connection.

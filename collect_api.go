@@ -23,21 +23,40 @@ import (
 // ---- Proxmox ----
 
 type pveGuest struct {
-	VMID     int    `json:"vmid"`
-	Name     string `json:"name"`
-	Node     string `json:"node"`
-	Type     string `json:"type"` // qemu or lxc
-	Status   string `json:"status"`
-	Template int    `json:"template"`
+	VMID     int     `json:"vmid"`
+	Name     string  `json:"name"`
+	Node     string  `json:"node"`
+	Type     string  `json:"type"` // qemu or lxc
+	Status   string  `json:"status"`
+	Template int     `json:"template"`
+	CPU      float64 `json:"cpu"` // share of its cores, 0-1
+	MaxCPU   float64 `json:"maxcpu"`
+	Mem      int64   `json:"mem"`
+	MaxMem   int64   `json:"maxmem"`
+	Uptime   int64   `json:"uptime"`
 }
 
 type GuestFacts struct {
-	VMID       int    `json:"vmid"`
-	Node       string `json:"node"`
-	Type       string `json:"type"`
-	LastBackup int64  `json:"last_backup"`
-	Backups    int    `json:"backups"`
-	Size       int64  `json:"size"`
+	VMID       int     `json:"vmid"`
+	Node       string  `json:"node"`
+	Type       string  `json:"type"`
+	LastBackup int64   `json:"last_backup"`
+	Backups    int     `json:"backups"`
+	Size       int64   `json:"size"`
+	CPUPct     float64 `json:"cpu_pct"`
+	Cores      float64 `json:"cores"`
+	MemPct     float64 `json:"mem_pct"`
+	MaxMem     int64   `json:"max_mem"`
+	Uptime     int64   `json:"uptime"`
+}
+
+// NodeFacts is a Proxmox node's load as the API reports it.
+type NodeFacts struct {
+	CPUPct float64 `json:"cpu_pct"`
+	MemPct float64 `json:"mem_pct"`
+	MaxMem int64   `json:"max_mem"`
+	Uptime int64   `json:"uptime"`
+	Guests int     `json:"guests"`
 }
 
 func pveGet(ctx context.Context, hc *http.Client, c *Conn, path string, out any) error {
@@ -67,8 +86,12 @@ func pveGet(ctx context.Context, hc *http.Client, c *Conn, path string, out any)
 func collectProxmox(ctx context.Context, a *App, c *Conn) error {
 	hc := pinnedClient(c)
 	var nodes []struct {
-		Node   string `json:"node"`
-		Status string `json:"status"`
+		Node   string  `json:"node"`
+		Status string  `json:"status"`
+		CPU    float64 `json:"cpu"`
+		Mem    int64   `json:"mem"`
+		MaxMem int64   `json:"maxmem"`
+		Uptime int64   `json:"uptime"`
 	}
 	if err := pveGet(ctx, hc, c, "/nodes", &nodes); err != nil {
 		return err
@@ -133,6 +156,16 @@ func collectProxmox(ctx context.Context, a *App, c *Conn) error {
 		if n.Status == "online" {
 			a.st.markSeen(node.ID)
 		}
+		nf := NodeFacts{CPUPct: 100 * n.CPU, MaxMem: n.MaxMem, Uptime: n.Uptime}
+		if n.MaxMem > 0 {
+			nf.MemPct = 100 * float64(n.Mem) / float64(n.MaxMem)
+		}
+		for _, g := range guests {
+			if g.Node == n.Node && g.Status == "running" && g.Template == 0 {
+				nf.Guests++
+			}
+		}
+		a.st.saveFacts(node.ID, "pvenode", nf)
 	}
 	sort.Slice(guests, func(i, j int) bool { return guests[i].VMID < guests[j].VMID })
 	for _, g := range guests {
@@ -147,7 +180,10 @@ func collectProxmox(ctx context.Context, a *App, c *Conn) error {
 		if err != nil {
 			return err
 		}
-		f := GuestFacts{VMID: g.VMID, Node: g.Node, Type: g.Type}
+		f := GuestFacts{VMID: g.VMID, Node: g.Node, Type: g.Type, CPUPct: 100 * g.CPU, Cores: g.MaxCPU, MaxMem: g.MaxMem, Uptime: g.Uptime}
+		if g.MaxMem > 0 {
+			f.MemPct = 100 * float64(g.Mem) / float64(g.MaxMem)
+		}
 		var specs []Spec
 		if b := backups[g.VMID]; b != nil {
 			f.LastBackup, f.Backups, f.Size = b.ctime, b.n, b.size
@@ -228,6 +264,22 @@ type NASFacts struct {
 	Apps      int    `json:"apps"`
 	LastRepl  int64  `json:"last_replication"`
 	ReplTasks int    `json:"replication_tasks"`
+	Pools     []Pool `json:"pools"`
+}
+
+type Pool struct {
+	Name    string `json:"name"`
+	Healthy bool   `json:"healthy"`
+	Status  string `json:"status"`
+	Size    int64  `json:"size"`
+	Used    int64  `json:"used"`
+}
+
+func (p Pool) Pct() float64 {
+	if p.Size == 0 {
+		return 0
+	}
+	return 100 * float64(p.Used) / float64(p.Size)
 }
 
 type AppFacts struct {
@@ -314,6 +366,25 @@ func collectTrueNAS(ctx context.Context, a *App, c *Conn) error {
 				detail = "last good run " + time.Unix(facts.LastRepl, 0).Format("Mon 02 Jan")
 			}
 			specs = append(specs, Spec{Key: "replication", Category: "backup", Severity: "hygiene", Title: "Replication past target", Detail: detail, Released: rel})
+		}
+	}
+
+	var pools []struct {
+		Name      string `json:"name"`
+		Status    string `json:"status"`
+		Healthy   bool   `json:"healthy"`
+		Size      int64  `json:"size"`
+		Allocated int64  `json:"allocated"`
+	}
+	if err := r.call(ctx, "pool.query", nil, &pools); err == nil {
+		for _, pl := range pools {
+			facts.Pools = append(facts.Pools, Pool{Name: pl.Name, Healthy: pl.Healthy, Status: pl.Status, Size: pl.Size, Used: pl.Allocated})
+			if !pl.Healthy {
+				specs = append(specs, Spec{Key: "pool:" + pl.Name, Category: "backup", Severity: "high", Title: "Pool " + pl.Name + " is " + strings.ToLower(pl.Status)})
+			}
+			if p := (Pool{Size: pl.Size, Used: pl.Allocated}); p.Pct() >= 90 {
+				specs = append(specs, Spec{Key: "poolfull:" + pl.Name, Category: "backup", Severity: "hygiene", Title: fmt.Sprintf("Pool %s at %.0f%%", pl.Name, p.Pct())})
+			}
 		}
 	}
 

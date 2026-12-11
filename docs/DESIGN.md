@@ -25,13 +25,14 @@ The design canvas has every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd
 | Milestone | Scope | State |
 |---|---|---|
 | 1 | Server, SQLite store, sign-in with the setup key, policy, findings and posture engine, daily muster, review queue, collectors for Linux over SSH, Proxmox VE (guests and backups) and TrueNAS (release, apps, replication), web UI (Overview, Assets, Asset, Policy, Settings), image and CI | Built |
+| 1b | Glance page and asset sections (utilization, sessions, containers, failed services, listeners), Proxmox node and guest utilization, TrueNAS pools, the Obsidian wiki connection (section 5a), `host-setup` and `add-host` commands | Built |
 | 2 | Action catalog with safety nets and health checks, Changes page with rollback, Backups page with snapshot and backup actions | Next |
 | 3 | Tailscale built in (tsnet), UniFi, Home Assistant, NPM, Cloudflare and Tailscale collectors, exposure-based tiers, OSV and Debian/Ubuntu tracker matching, KEV, Trivy image scans | Planned |
 | 4 | Burrow's device channel and the tethersys bridge, the Android app | Planned |
 
 **Severity in milestone 1.** Until flaw matching lands (milestone 3), severities come from the update itself: a package from a `-security` origin is high, other package updates are low, a reboot for a newer kernel is high, any other pending reboot is hygiene, a TrueNAS release or app update is medium, and a backup or replication past its target is hygiene. A backup finding opens when the backup passes its target and goes overdue after the hygiene window.
 
-**Code map.** `main.go` (config, commands), `store.go` (schema, sealing), `policy.go`, `engine.go` (findings, posture, muster, review), `collect.go` (connections, scheduler, pinned HTTPS), `collect_ssh.go` and `scripts/muster-report`, `collect_api.go` (Proxmox, TrueNAS), `auth.go`, `web.go` with `web/*.html` and `web/static/app.css`, `tls.go` (copied from Burrow). Tests: `engine_test.go` (including the simulated week), `collect_test.go` (fake SSH, Proxmox and TrueNAS servers, pinning), `web_test.go` (setup, sign-in, cross-site posts, policy). `demo_test.go` seeds sample data for looking at the UI.
+**Code map.** `main.go` (config, commands, `host-setup`, `add-host`), `store.go` (schema, sealing), `policy.go`, `engine.go` (findings, posture, muster, review), `collect.go` (connections, scheduler, pinned HTTPS), `collect_ssh.go` and `scripts/muster-report`, `collect_api.go` (Proxmox, TrueNAS), `collect_obsidian.go` (the wiki), `auth.go`, `web.go` with `web/*.html`, `web/static/app.css` and `web/static/app.js`, `tls.go` (copied from Burrow). Tests: `engine_test.go` (including the simulated week), `collect_test.go` (fake SSH, Proxmox and TrueNAS servers, pinning), `obsidian_test.go` (fake Local REST API), `web_test.go` (setup, sign-in, cross-site posts, policy). `demo_test.go` seeds sample data for looking at the UI.
 
 ## 3. Project conventions
 
@@ -85,13 +86,27 @@ Every collector writes observations. Findings are derived from observations and 
 | Cloudflare | Read-only DNS token | Public records (exposure) |
 | Tailscale | API key | Device key expiry, client versions |
 | Docker hosts | Read-only socket proxy per host | Running images and digests |
-| Linux hosts (Proxmox nodes, VPSs, VMs) | SSH as `muster` with Muster's own key, locked to one report script by a forced command in `authorized_keys` | Pending packages, security packages, reboot required, unattended-upgrades state, listening ports, users, admins, SSH keys |
+| Linux hosts (Proxmox nodes, VPSs, VMs) | SSH as `muster` with Muster's own key, locked to one report script by a forced command in `authorized_keys` | Pending packages, security packages, reboot required, unattended-upgrades state, listening ports, users, admins, SSH keys. For the Glance page: load, memory, swap, disks, running and failed systemd services, Docker containers, who is signed in, the last logins, the GPU |
+| Obsidian wiki | Local REST API plugin, API key | Host notes matched to assets (section 5a) |
 | Flaw data | OSV, the Debian and Ubuntu security trackers, CISA KEV | Matches for packages and images. Distro trackers avoid false alarms where Debian backports a fix |
 | Images | Nightly Trivy scan of every running image digest | Flaws in container images |
 
 **Exposure** decides an asset's tier. An asset is internet-facing when an NPM proxy host, a Cloudflare record or a UniFi port forward points at it. The owner can override any tier.
 
+**Glance data never scores.** Utilization, sessions, containers and failed services are shown, not scored. The one exception is a disk or pool at 90% or more, which opens a hygiene finding, and an unhealthy pool, which opens a high one.
+
+**Host setup.** The setup Settings shows (and `muster host-setup` prints) carries the report script inline, so it works without reaching GitHub. `muster add-host <name> <address> <tier> [port]` registers a host and runs its first check; it needs no secret, so hosts can be added in bulk from a shell.
+
 **Unknown is never green.** An asset that has not reported since the last muster has no answer; after 48 hours of silence it counts as out of policy, unless it has a maintenance entry with an end date.
+
+## 5a. The Obsidian wiki
+
+Muster and the homelab wiki keep each other up to date through the Local REST API plugin. The connection names the wiki's hosts folder and a separate folder that belongs to Muster.
+
+- **Read.** Each host note is matched to an asset by its `muster:` frontmatter field, then `hostname:`, then the file name. Its role, summary, address, status and last update show on the asset page with an Open in Obsidian link. Settings lists active host notes with no asset and assets with no host note.
+- **Disagreements go to Review.** A different IP than the one Muster connects to, or a note marked retired, inactive or archived for an asset that is answering, opens a Review item. Accepting it records it in the baseline; fixing the note closes it on the next sync. Nothing here scores.
+- **Write.** After each sync Muster writes `Muster.md` (posture and a table of assets) and one status note per counted asset (state, open findings, host facts, containers, listeners, Proxmox backups) into its own folder. It only rewrites a note when the content changed. It never edits the wiki's own notes; to show a status note inside a host note, embed it with `![[<asset>]]`.
+- The two folders may not overlap, and neither may leave the vault.
 
 ## 6. Scoring
 

@@ -54,7 +54,61 @@ type Report struct {
 		UID  int    `json:"uid"`
 		Keys string `json:"keys"`
 	} `json:"users"`
-	Admins string `json:"admins"`
+	Admins          string      `json:"admins"`
+	Load            []float64   `json:"load"`
+	CPUs            int         `json:"cpus"`
+	MemKB           []int64     `json:"mem_kb"`  // total, available
+	SwapKB          []int64     `json:"swap_kb"` // total, free
+	Disks           []Disk      `json:"disks"`
+	ServicesRunning int         `json:"services_running"`
+	ServicesFailed  string      `json:"services_failed"`
+	Containers      []Container `json:"containers"`
+	Sessions        []Session   `json:"sessions"`
+	Logins          []Login     `json:"logins"`
+	GPU             string      `json:"gpu"` // name, util %, mem used MiB, mem total MiB
+}
+
+type Disk struct {
+	Mount  string `json:"mount"`
+	FS     string `json:"fs"`
+	SizeKB int64  `json:"size_kb"`
+	UsedKB int64  `json:"used_kb"`
+}
+
+func (d Disk) Pct() float64 {
+	if d.SizeKB == 0 {
+		return 0
+	}
+	return 100 * float64(d.UsedKB) / float64(d.SizeKB)
+}
+
+type Container struct {
+	Name   string `json:"name"`
+	Image  string `json:"image"`
+	State  string `json:"state"`
+	Status string `json:"status"`
+	Ports  string `json:"ports"`
+}
+
+type Session struct {
+	User  string `json:"user"`
+	TTY   string `json:"tty"`
+	Since string `json:"since"`
+	From  string `json:"from"`
+}
+
+type Login struct {
+	User string `json:"user"`
+	From string `json:"from"`
+	When string `json:"when"`
+}
+
+// Listener is one socket a host serves on.
+type Listener struct {
+	Proto string `json:"proto"`
+	Addr  string `json:"addr"`
+	Port  string `json:"port"`
+	Proc  string `json:"proc"`
 }
 
 // HostFacts is what the asset page shows for a host.
@@ -66,6 +120,58 @@ type HostFacts struct {
 	Unattended      bool     `json:"unattended"`
 	Pending         int      `json:"pending"`
 	Security        []string `json:"security"` // name from -> to
+
+	Load            []float64   `json:"load"`
+	CPUs            int         `json:"cpus"`
+	MemTotal        int64       `json:"mem_total"` // KiB
+	MemUsed         int64       `json:"mem_used"`
+	SwapTotal       int64       `json:"swap_total"`
+	SwapUsed        int64       `json:"swap_used"`
+	Disks           []Disk      `json:"disks"`
+	ServicesRunning int         `json:"services_running"`
+	ServicesFailed  []string    `json:"services_failed"`
+	Containers      []Container `json:"containers"`
+	Sessions        []Session   `json:"sessions"`
+	Logins          []Login     `json:"logins"`
+	Listeners       []Listener  `json:"listeners"`
+	GPU             string      `json:"gpu"`
+}
+
+// CPUPct is the 5-minute load as a share of the CPUs, capped at 100.
+func (h HostFacts) CPUPct() float64 {
+	if h.CPUs == 0 || len(h.Load) < 2 {
+		return 0
+	}
+	return min(100, 100*h.Load[1]/float64(h.CPUs))
+}
+
+func (h HostFacts) MemPct() float64 {
+	if h.MemTotal == 0 {
+		return 0
+	}
+	return 100 * float64(h.MemUsed) / float64(h.MemTotal)
+}
+
+// FullestDisk is the disk with the highest use, which is the one that matters.
+func (h HostFacts) FullestDisk() (Disk, bool) {
+	var best Disk
+	ok := false
+	for _, d := range h.Disks {
+		if d.SizeKB > 0 && (!ok || d.Pct() > best.Pct()) {
+			best, ok = d, true
+		}
+	}
+	return best, ok
+}
+
+func (h HostFacts) Running() int {
+	n := 0
+	for _, c := range h.Containers {
+		if c.State == "running" {
+			n++
+		}
+	}
+	return n
 }
 
 // sshSigner loads or creates Muster's own ed25519 key in the state folder.
@@ -99,7 +205,9 @@ id muster >/dev/null 2>&1 || useradd --system --create-home --shell /bin/sh must
 install -d -m 700 -o muster -g muster ~muster/.ssh
 echo '` + opts + ` ` + strings.TrimSpace(pub) + `' > ~muster/.ssh/authorized_keys
 chown muster:muster ~muster/.ssh/authorized_keys && chmod 600 ~muster/.ssh/authorized_keys
-curl -fsSL https://raw.githubusercontent.com/xattribution/muster/main/scripts/muster-report -o /usr/local/sbin/muster-report
+cat > /usr/local/sbin/muster-report <<'MUSTER_REPORT'
+` + strings.TrimRight(reportScript, "\n") + `
+MUSTER_REPORT
 chmod 755 /usr/local/sbin/muster-report
 echo 'muster ALL=(root) NOPASSWD: /usr/local/sbin/muster-report' > /etc/sudoers.d/muster && chmod 440 /etc/sudoers.d/muster
 MUSTER`
@@ -215,10 +323,30 @@ func (a *App) applyReport(c *Conn, r Report) error {
 	if r.ListsMtime > 0 && now()-r.ListsMtime > 3*86400 {
 		specs = append(specs, Spec{Key: "pkg:lists", Category: "packages", Severity: "hygiene", Title: "Package lists not refreshed", Detail: "last refreshed " + time.Unix(r.ListsMtime, 0).Format("Mon 02 Jan"), Released: r.ListsMtime + 3*86400})
 	}
+	facts.Load, facts.CPUs, facts.Disks, facts.ServicesRunning, facts.Containers, facts.Sessions, facts.Logins, facts.GPU =
+		r.Load, r.CPUs, r.Disks, r.ServicesRunning, r.Containers, r.Sessions, r.Logins, r.GPU
+	if len(r.MemKB) == 2 {
+		facts.MemTotal, facts.MemUsed = r.MemKB[0], r.MemKB[0]-r.MemKB[1]
+	}
+	if len(r.SwapKB) == 2 {
+		facts.SwapTotal, facts.SwapUsed = r.SwapKB[0], r.SwapKB[0]-r.SwapKB[1]
+	}
+	for _, u := range strings.Split(r.ServicesFailed, ",") {
+		if u = strings.TrimSpace(u); u != "" {
+			facts.ServicesFailed = append(facts.ServicesFailed, u)
+		}
+	}
+	for _, d := range r.Disks {
+		if d.FS == "cifs" || d.FS == "nfs" || d.FS == "nfs4" || strings.HasPrefix(d.FS, "fuse") {
+			continue // network shares belong to the NAS, which reports its own pools
+		}
+		if d.Pct() >= 90 {
+			specs = append(specs, Spec{Key: "disk:" + d.Mount, Category: "packages", Severity: "hygiene", Title: fmt.Sprintf("Disk %s at %.0f%%", d.Mount, d.Pct())})
+		}
+	}
 	if err := a.st.Reconcile(asset, "ssh", specs); err != nil {
 		return err
 	}
-	a.st.saveFacts(asset.ID, "ssh", facts)
 
 	var drift []Drift
 	for _, l := range r.Listening {
@@ -250,6 +378,17 @@ func (a *App) applyReport(c *Conn, r Report) error {
 			drift = append(drift, Drift{"admin", ad, ad + " has admin rights"})
 		}
 	}
+	for _, l := range r.Listening {
+		if m := portRe.FindStringSubmatch(l.Addr); m != nil {
+			facts.Listeners = append(facts.Listeners, Listener{Proto: l.Proto, Addr: l.Addr, Port: m[1], Proc: l.Proc})
+		}
+	}
+	sort.Slice(facts.Listeners, func(i, j int) bool {
+		pi, _ := strconv.Atoi(facts.Listeners[i].Port)
+		pj, _ := strconv.Atoi(facts.Listeners[j].Port)
+		return pi < pj
+	})
+	a.st.saveFacts(asset.ID, "ssh", facts)
 	sort.Slice(drift, func(i, j int) bool { return drift[i].Key < drift[j].Key })
 	a.st.ObserveDrift(asset, []string{"port", "user", "sshkey", "admin"}, drift)
 	return nil

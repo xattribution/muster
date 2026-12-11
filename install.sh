@@ -30,6 +30,13 @@ get_env() { grep "^$1=" "$DIR/.env" 2>/dev/null | cut -d= -f2- || true; }
 # image_tag turns a running version (main-<commit> or v1.2.3-<commit>) into the image tag that holds it
 image_tag() { c=$(printf '%s' "$1" | grep -oE '[0-9a-f]{40}$' || true); [ -n "$c" ] && echo "sha-${c:0:7}" || echo ""; }
 fetch() { curl -fsSL "$REPO_RAW/$1" -o "$2"; }
+# pull_image pulls the image, or goes on with a copy already loaded on this host (docker load)
+pull_image() {
+  compose pull && return 0
+  local img; img="ghcr.io/xattribution/muster:$(get_env MUSTER_TAG)"; img="${img%:}"; [ "${img##*:}" = "muster" ] && img="$img:latest"
+  docker image inspect "$img" >/dev/null 2>&1 || { echo "Couldn't pull $img and there is no local copy."; return 1; }
+  echo "Couldn't pull $img; using the copy already on this host."
+}
 # take_file NAME takes the new copy of NAME unless you edited yours (then the new one is NAME.new)
 take_file() {
   local name="$1" new; new=$(mktemp)
@@ -60,7 +67,7 @@ EOF
       chmod 600 "$DIR/.env"
     fi
     chown -R "$OWNER": "$DIR"
-    compose pull && compose up -d
+    pull_image && compose up -d
     ip=$(hostname -I 2>/dev/null | awk '{print $1}')
     echo "Muster is running. Open https://${ip:-localhost}:$(get_env PORT) to finish setup (accept the self-signed certificate)."
     echo "The setup key is in the log: docker logs muster"
@@ -82,7 +89,7 @@ EOF
       latest) set_env MUSTER_TAG "" ;;
       *) set_env MUSTER_TAG "$want" ;;
     esac
-    compose pull && compose up -d
+    pull_image && compose up -d
     prev=$(image_tag "$before")
     if ! wait_healthy; then
       echo "Muster isn't answering after the update. See: docker logs muster"
@@ -100,7 +107,8 @@ EOF
 
   up)
     need_root; need_install
-    compose up -d && wait_healthy && echo "Muster is running." || { echo "Muster started but isn't answering. See: docker logs muster"; exit 1; }
+    compose up -d
+    if wait_healthy; then echo "Muster is running."; else echo "Muster started but isn't answering. See: docker logs muster"; exit 1; fi
     ;;
 
   down)
@@ -120,8 +128,8 @@ EOF
       docker rmi "$img" >/dev/null 2>&1 && removed=$((removed + 1)) || true
     done
     rm -f "$DIR/compose.yaml.new" "$DIR/.env.tmp"
-    old=$(ls -1t "$DIR"/backups/muster-*.db 2>/dev/null | tail -n +"$((KEEP_BACKUPS + 1))" || true)
-    n=0; for f in $old; do rm -f "$f"; n=$((n + 1)); done
+    n=0
+    while IFS= read -r f; do rm -f "$f"; n=$((n + 1)); done < <(find "$DIR/backups" -maxdepth 1 -name 'muster-*.db' -printf '%T@ %p\n' 2>/dev/null | sort -rn | tail -n +"$((KEEP_BACKUPS + 1))" | cut -d' ' -f2-)
     echo "Removed $removed unused image(s) and $n old backup(s). Kept the newest $KEEP_BACKUPS backups."
     ;;
 

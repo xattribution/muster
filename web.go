@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"net/url"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -56,6 +58,7 @@ var funcs = template.FuncMap{
 	"add":       func(a, b int) int { return a + b },
 	"sub":       func(a, b int64) int64 { return a - b },
 	"span":      span,
+	"meterOf":   func(p float64) *Meter { return meter(p, fmt.Sprintf("%.0f%%", p)) },
 }
 
 func parseTemplates() map[string]*template.Template {
@@ -124,6 +127,7 @@ func (a *App) routes() http.Handler {
 	}))
 	mux.HandleFunc("GET /{$}", a.requireUser(a.overview))
 	mux.HandleFunc("GET /assets", a.requireUser(a.assetsPage))
+	mux.HandleFunc("GET /glance", a.requireUser(a.glancePage))
 	mux.HandleFunc("GET /assets/{id}", a.requireUser(a.assetPage))
 	mux.HandleFunc("POST /assets/{id}", a.requireUser(a.assetPost))
 	mux.HandleFunc("POST /findings/{id}/risk", a.requireUser(a.riskPost))
@@ -568,6 +572,9 @@ type AssetView struct {
 	InMaint  bool
 	MaxRisk  int
 	Children []Asset
+	Wiki     *WikiFacts
+	WikiLink template.URL
+	Node     *NodeFacts
 }
 
 func (a *App) assetPage(w http.ResponseWriter, r *http.Request) {
@@ -607,6 +614,17 @@ func (a *App) assetPage(w http.ResponseWriter, r *http.Request) {
 		if _, ok := a.st.facts(id, "truenas", &nf); ok {
 			v.NAS = &nf
 		}
+	}
+	var wf WikiFacts
+	if _, ok := a.st.facts(id, "wiki", &wf); ok {
+		v.Wiki = &wf
+		if wf.Vault != "" {
+			v.WikiLink = template.URL("obsidian://open?vault=" + url.QueryEscape(wf.Vault) + "&file=" + url.QueryEscape(strings.TrimSuffix(wf.Path, ".md")))
+		}
+	}
+	var nf NodeFacts
+	if _, ok := a.st.facts(id, "pvenode", &nf); ok {
+		v.Node = &nf
 	}
 	for _, c := range a.st.assets() {
 		if strings.EqualFold(c.Parent, as.Name) {
@@ -745,6 +763,8 @@ func (a *App) policyPost(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 type SettingsView struct {
+	Wiki    WikiSync
+	HasWiki bool
 	Conns   []Conn
 	PubKey  string
 	Install string
@@ -754,6 +774,7 @@ type SettingsView struct {
 
 func (a *App) settingsPage(w http.ResponseWriter, r *http.Request) {
 	v := SettingsView{Conns: a.st.conns(), Tiers: tiers, Labels: tierLabel}
+	v.HasWiki = a.st.getJSON("wiki_sync", &v.Wiki)
 	if s, err := sshSigner(a.cfg.StateDir); err == nil {
 		v.PubKey = strings.TrimSpace(string(sshAuthorizedKey(s))) + " muster"
 		v.Install = hostInstall(v.PubKey)
@@ -763,6 +784,7 @@ func (a *App) settingsPage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) connAdd(w http.ResponseWriter, r *http.Request) {
 	c := Conn{Kind: r.FormValue("kind"), Name: strings.TrimSpace(r.FormValue("name")), Tier: r.FormValue("tier"),
+		Folder: strings.TrimSpace(r.FormValue("folder")), Out: strings.TrimSpace(r.FormValue("out")), Vault: strings.TrimSpace(r.FormValue("vault")),
 		Host: strings.TrimSpace(r.FormValue("host")), User: strings.TrimSpace(r.FormValue("user")),
 		URL: strings.TrimSpace(r.FormValue("url")), TokenID: strings.TrimSpace(r.FormValue("token_id")), Secret: strings.TrimSpace(r.FormValue("secret"))}
 	c.Port, _ = strconv.Atoi(r.FormValue("port"))
@@ -820,3 +842,138 @@ func (a *App) connDelete(w http.ResponseWriter, r *http.Request) {
 func hmacEqual(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 func sshAuthorizedKey(s ssh.Signer) []byte { return ssh.MarshalAuthorizedKey(s.PublicKey()) }
+
+// ---- glance ----
+
+type Meter struct {
+	Pct   float64
+	Width string // CSS width
+	Bad   bool   // 90% or more: the only time a meter is colored
+	Text  string
+}
+
+func meter(pct float64, text string) *Meter {
+	if pct < 0 {
+		pct = 0
+	}
+	return &Meter{Pct: pct, Width: fmt.Sprintf("%.0f%%", math.Min(100, pct)), Bad: pct >= 90, Text: text}
+}
+
+type GlanceRow struct {
+	Asset      Asset
+	State      string
+	CPU, Mem   *Meter
+	Disk       *Meter
+	DiskName   string
+	Load       string
+	Containers string
+	Sessions   int
+	Failed     int
+	Ports      int
+	Uptime     string
+	GPU        string
+	Silent     bool
+}
+
+type GlanceView struct {
+	Rows     []GlanceRow
+	Sessions []GlanceSession
+	Failed   []GlanceFailed
+	Served   []GlanceServed
+}
+
+type GlanceSession struct {
+	Asset string
+	S     Session
+}
+
+type GlanceFailed struct{ Asset, Unit string }
+
+type GlanceServed struct {
+	Asset, Port, Proto, Proc string
+}
+
+func (a *App) glancePage(w http.ResponseWriter, r *http.Request) {
+	t := now()
+	p := a.st.posture(t)
+	var v GlanceView
+	for _, ac := range p.Assets {
+		as := ac.Asset
+		row := GlanceRow{Asset: as, State: ac.State, Silent: ac.State == "silent"}
+		var hf HostFacts
+		var gf GuestFacts
+		var nf NodeFacts
+		hasH, hasG, hasN := false, false, false
+		if _, ok := a.st.facts(as.ID, "ssh", &hf); ok && hf.CPUs > 0 {
+			hasH = true
+		}
+		if _, ok := a.st.facts(as.ID, "proxmox", &gf); ok {
+			hasG = true
+		}
+		if _, ok := a.st.facts(as.ID, "pvenode", &nf); ok {
+			hasN = true
+		}
+		switch {
+		case hasH:
+			row.CPU = meter(hf.CPUPct(), fmt.Sprintf("%.0f%%", hf.CPUPct()))
+			row.Mem = meter(hf.MemPct(), fmt.Sprintf("%.0f%% of %s", hf.MemPct(), gib(hf.MemTotal*1024)))
+			if d, ok := hf.FullestDisk(); ok {
+				row.Disk, row.DiskName = meter(d.Pct(), fmt.Sprintf("%.0f%%", d.Pct())), d.Mount
+			}
+			if len(hf.Load) == 3 {
+				row.Load = fmt.Sprintf("%.2f / %d", hf.Load[1], hf.CPUs)
+			}
+			if len(hf.Containers) > 0 {
+				row.Containers = fmt.Sprintf("%d of %d", hf.Running(), len(hf.Containers))
+			}
+			row.Sessions, row.Failed, row.Ports, row.GPU = len(hf.Sessions), len(hf.ServicesFailed), len(hf.Listeners), hf.GPU
+			row.Uptime = span(hf.Uptime)
+			for _, s := range hf.Sessions {
+				v.Sessions = append(v.Sessions, GlanceSession{as.Name, s})
+			}
+			for _, u := range hf.ServicesFailed {
+				v.Failed = append(v.Failed, GlanceFailed{as.Name, u})
+			}
+			for _, l := range hf.Listeners {
+				if !strings.HasPrefix(l.Addr, "127.") && !strings.HasPrefix(l.Addr, "[::1]") {
+					v.Served = append(v.Served, GlanceServed{as.Name, l.Port, l.Proto, l.Proc})
+				}
+			}
+		case hasN:
+			row.CPU = meter(nf.CPUPct, fmt.Sprintf("%.0f%%", nf.CPUPct))
+			row.Mem = meter(nf.MemPct, fmt.Sprintf("%.0f%% of %s", nf.MemPct, gib(nf.MaxMem)))
+			row.Uptime = span(nf.Uptime)
+		case hasG:
+			row.CPU = meter(gf.CPUPct, fmt.Sprintf("%.0f%% of %.0f cores", gf.CPUPct, gf.Cores))
+			row.Mem = meter(gf.MemPct, fmt.Sprintf("%.0f%% of %s", gf.MemPct, gib(gf.MaxMem)))
+			row.Uptime = span(gf.Uptime)
+		default:
+			var nas NASFacts
+			if _, ok := a.st.facts(as.ID, "truenas", &nas); ok && as.Kind != "app" && len(nas.Pools) > 0 {
+				best := nas.Pools[0]
+				for _, pl := range nas.Pools {
+					if pl.Pct() > best.Pct() {
+						best = pl
+					}
+				}
+				row.Disk, row.DiskName = meter(best.Pct(), fmt.Sprintf("%.0f%% of %s", best.Pct(), gib(best.Size))), best.Name
+			} else {
+				continue
+			}
+		}
+		v.Rows = append(v.Rows, row)
+	}
+	a.render(w, r, "glance", "glance", v)
+}
+
+func gib(bytes int64) string {
+	g := float64(bytes) / (1 << 30)
+	switch {
+	case g >= 1024:
+		return fmt.Sprintf("%.1f TiB", g/1024)
+	case g >= 10:
+		return fmt.Sprintf("%.0f GiB", g)
+	default:
+		return fmt.Sprintf("%.1f GiB", g)
+	}
+}

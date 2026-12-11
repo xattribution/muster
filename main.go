@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -94,8 +95,21 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("password changed; every session was signed out")
+	case "host-setup":
+		// prints the one-time setup for a Linux host, the same text Settings shows
+		pub, err := sshAuthorizedKeyFor(cfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(hostInstall(pub))
+	case "add-host":
+		if err := addHostCmd(cfg, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	default:
-		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | reset-password <password>")
+		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port]")
 		os.Exit(2)
 	}
 }
@@ -176,4 +190,55 @@ func resetPassword(cfg Config, pw string) error {
 	}
 	defer st.db.Close()
 	return st.setPassword(pw)
+}
+
+func sshAuthorizedKeyFor(cfg Config) (string, error) {
+	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+		return "", err
+	}
+	signer, err := sshSigner(cfg.StateDir)
+	if err != nil {
+		return "", err
+	}
+	return string(sshAuthorizedKey(signer)), nil
+}
+
+// addHostCmd registers a Linux host over SSH and runs its first check. It needs no
+// secret, so it can be scripted when setting hosts up in bulk.
+func addHostCmd(cfg Config, args []string) error {
+	if len(args) < 3 {
+		return errors.New("usage: muster add-host <name> <address> <internet|core|internal> [port]")
+	}
+	c := Conn{Kind: "ssh", Name: args[0], Host: args[1], Tier: args[2]}
+	if len(args) > 3 {
+		p, err := strconv.Atoi(args[3])
+		if err != nil {
+			return fmt.Errorf("port %q", args[3])
+		}
+		c.Port = p
+	}
+	if err := c.validate(); err != nil {
+		return err
+	}
+	st, err := openStore(dbPath(cfg))
+	if err != nil {
+		return err
+	}
+	defer st.db.Close()
+	for _, old := range st.conns() {
+		if strings.EqualFold(old.Name, c.Name) {
+			c.ID = old.ID
+		}
+	}
+	if c.ID, err = st.saveConn(c); err != nil {
+		return err
+	}
+	a := newApp(cfg, st, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := a.runConn(ctx, c); err != nil {
+		return fmt.Errorf("%s added, first check failed: %w", c.Name, err)
+	}
+	fmt.Println(c.Name, "added and checked")
+	return nil
 }

@@ -1,6 +1,6 @@
 # Muster
 
-Muster keeps every machine and app in a homelab inside its own fix windows. It shows one number, the share of your lab that is inside policy, plus what is overdue, what is due next, which backups are past their target, and what changed on each host since its baseline. It reads Linux hosts over SSH, Proxmox VE and TrueNAS, and never changes anything on them.
+Muster keeps every machine and app in a homelab inside its own fix windows. It shows one number, the share of your lab that is inside policy, plus what is overdue, what is due next, which backups are past their target, and what changed on each host since its baseline. A Glance page shows each host's CPU, memory and disks, its containers, who is signed in, failed services and what it serves on the network. It reads Linux hosts over SSH, Proxmox VE and TrueNAS, and never changes anything on them. It can also sync with an Obsidian wiki: it reads your host notes and writes a status note per machine into its own folder.
 
 ## Start here
 
@@ -9,7 +9,7 @@ Muster keeps every machine and app in a homelab inside its own fix windows. It s
    curl -fsSL https://raw.githubusercontent.com/xattribution/muster/main/install.sh | sudo bash -s -- install
    ```
 2. Open `https://<server-ip>:39417`, accept the self-signed certificate once, and enter the setup key from `docker logs muster`.
-3. Create your login, then connect your systems under **Settings**: Linux hosts (Muster shows a one-time setup to paste on each host), Proxmox VE (an API token with the PVEAuditor role) and TrueNAS (an API key). Set each asset's tier under **Assets**.
+3. Create your login, then connect your systems under **Settings**: Linux hosts (Muster shows a one-time setup to paste on each host), Proxmox VE (an API token with the PVEAuditor role), TrueNAS (an API key) and, if you use one, an Obsidian vault (the Local REST API plugin's key). Set each asset's tier under **Assets**.
 
 ## 1. Docker host
 
@@ -28,6 +28,8 @@ Muster installs into `~/muster`. Every command is one line:
 | Uninstall | `... \| sudo bash -s -- uninstall` |
 
 Every update backs up the database first, then prints the command to go back. Clean up removes Muster images that no container uses, leftover files from updates, and all but the newest 14 backups. Stop and uninstall never delete your settings or backups.
+
+To add many Linux hosts from a shell: run `docker exec muster muster host-setup` and paste its output on each host, then `docker exec muster muster add-host <name> <address> <internet|core|internal>`.
 
 To keep your own changes, such as a backup folder on the NAS, put them in `~/muster/compose.override.yaml`. Updates never touch that file.
 
