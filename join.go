@@ -193,9 +193,18 @@ func (a *App) joinEnroll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error()+"\n", http.StatusBadRequest)
 		return
 	}
+	// a host Muster already has (by name, or by address when its host name
+	// differs from the name in Muster) keeps its name and tier
+	explicitTier := validTier(r.PostFormValue("tier")) && r.PostFormValue("tier") != j.Tier
 	for _, old := range a.st.conns() {
-		if old.Kind == "ssh" && strings.EqualFold(old.Name, c.Name) {
-			c.ID = old.ID
+		if old.Kind != "ssh" {
+			continue
+		}
+		if strings.EqualFold(old.Name, c.Name) || (c.ID == 0 && old.Host == c.Host && old.Port == c.Port) || (c.ID == 0 && old.Host == c.Host && old.Port == 0 && c.Port == 22) {
+			c.ID, c.Name = old.ID, old.Name
+			if !explicitTier && old.Tier != "" {
+				c.Tier = old.Tier
+			}
 		}
 	}
 	if c.ID, err = a.st.saveConn(c); err != nil {

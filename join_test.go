@@ -57,6 +57,26 @@ func TestJoinScriptAndEnroll(t *testing.T) {
 	if got.Port != 2222 || got.Tier != "core" || !strings.HasPrefix(got.Pin, "SHA256:") {
 		t.Fatalf("conn: %+v", got)
 	}
+	// joining again from a host whose name differs keeps Muster's name and tier
+	_, _ = a.st.saveConn(Conn{Kind: "ssh", Name: "pve9", Host: "192.0.2.77", Tier: "internet"})
+	form = url.Values{"name": {"proxmox-nine"}, "port": {"22"}, "tier": {"core"}, "hostkey": {key}}
+	req = httptest.NewRequest("POST", "https://muster.test/join/"+j.Token, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "192.0.2.77:4000"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	n := 0
+	for _, c := range a.st.conns() {
+		if c.Host == "192.0.2.77" {
+			n++
+			if c.Name != "pve9" || c.Tier != "internet" {
+				t.Fatalf("re-join changed the host: %+v", c)
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("re-join made %d connections", n)
+	}
 	if _, err := enrollConn("bad name;rm", "", "192.0.2.1", "22", "", "internal", ""); err == nil {
 		t.Fatal("took a bad name")
 	}
