@@ -57,6 +57,8 @@ Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 
 - **Sizes:** 13 (labels, secondary), 15 (body), 17 (sub-section titles), 22 (section titles), 34 (page and app titles), 56 (the posture number). Weights 400 and 600.
 - **Dates:** `Fri 11 Dec, 06:00` in the owner's time zone, 24-hour.
 
+**No product name in the chrome.** The top bar holds only the navigation; the app's name lives only in the browser tab, never in the top-left corner or as a page heading. This applies to every screen and to the phone app.
+
 ## 5. Components
 
 - **Section:** rounded region on the page color, title above it (22 px, semibold), optional legend or filter at the right of the title.

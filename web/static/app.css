@@ -7,7 +7,6 @@ a{color:var(--ink)}
 .id{font-family:ui-monospace,"SF Mono","Cascadia Mono","Roboto Mono",monospace;font-size:13px}
 .muted{color:var(--ink-2)}.faint{color:var(--ink-3)}.small{font-size:13px}.b{font-weight:600}
 .bar-top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:14px 24px;border-bottom:1px solid var(--rule)}
-.brand{font-size:22px;font-weight:600;text-decoration:none}
 .seg{display:flex;background:var(--fill);border-radius:10px;padding:2px;gap:2px;flex-wrap:wrap}
 .seg a,.seg button{text-decoration:none;color:var(--ink);font:inherit;font-size:15px;padding:6px 14px;border-radius:8px;background:none;border:0;cursor:pointer}
 .seg [aria-current]{background:var(--thumb);font-weight:600}
