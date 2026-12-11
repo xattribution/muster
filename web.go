@@ -142,6 +142,10 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /settings", a.requireUser(a.settingsPage))
 	mux.HandleFunc("POST /settings/conns", a.requireUser(a.connAdd))
 	mux.HandleFunc("POST /settings/tokens", a.requireUser(a.tokenAdd))
+	mux.HandleFunc("POST /settings/backup", a.requireUser(a.backupDownload))
+	mux.HandleFunc("GET /join/{token}", a.joinScript)
+	mux.HandleFunc("POST /join/{token}", a.joinEnroll)
+	mux.HandleFunc("POST /settings/join", a.requireUser(a.joinNew))
 	mux.HandleFunc("POST /settings/tokens/{id}/revoke", a.requireUser(a.tokenRevoke))
 	mux.HandleFunc("GET /api/v1", a.apiIndex)
 	mux.HandleFunc("GET /api/v1/{tool}", a.apiTool)
@@ -781,19 +785,22 @@ func (a *App) policyPost(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 type SettingsView struct {
-	Devices  []Device
-	Pair     *PairStart
-	Tether   tetherStatus
-	Tokens   []APIToken
-	NewToken string
-	Host     string
-	Wiki     WikiSync
-	HasWiki  bool
-	Conns    []Conn
-	PubKey   string
-	Install  string
-	Tiers    []string
-	Labels   map[string]string
+	Devices     []Device
+	Pair        *PairStart
+	Tether      tetherStatus
+	Tokens      []APIToken
+	NewToken    string
+	Host        string
+	Wiki        WikiSync
+	HasWiki     bool
+	Conns       []Conn
+	PubKey      string
+	Install     string
+	Join        string
+	JoinTier    string
+	JoinExpires int64
+	Tiers       []string
+	Labels      map[string]string
 }
 
 func (a *App) settingsPage(w http.ResponseWriter, r *http.Request) {
@@ -810,6 +817,9 @@ func (a *App) renderSettingsWith(w http.ResponseWriter, r *http.Request, newToke
 	if s, err := sshSigner(a.cfg.StateDir); err == nil {
 		v.PubKey = strings.TrimSpace(string(sshAuthorizedKey(s))) + " muster"
 		v.Install = hostInstall(v.PubKey)
+	}
+	if j, err := a.st.currentJoin(false, ""); err == nil {
+		v.Join, v.JoinTier, v.JoinExpires = a.joinCommand(r, j), j.Tier, j.Expires
 	}
 	a.render(w, r, "settings", "settings", v)
 }
@@ -1072,4 +1082,23 @@ func (a *App) tetherPost(w http.ResponseWriter, r *http.Request) {
 		msg = "Reach from anywhere is starting."
 	}
 	back(w, r, "/settings#phones", "ok", msg)
+}
+
+// backupDownload sends a backup bundle to the signed-in owner. It holds every
+// secret Muster keeps, so it is a POST (same-origin checked) and never cached.
+func (a *App) backupDownload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="muster-`+time.Now().Format("20060102-1504")+`.tar.gz"`)
+	w.Header().Set("Cache-Control", "no-store")
+	if err := writeBackup(a.cfg, w); err != nil {
+		log.Printf("backup download: %v", err)
+	}
+}
+
+func (a *App) joinNew(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.st.currentJoin(true, r.PostFormValue("tier")); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/settings#hosts", http.StatusSeeOther)
 }

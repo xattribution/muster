@@ -223,10 +223,14 @@ func sshSigner(stateDir string) (ssh.Signer, error) {
 // on the host: it adds the muster user, the report script, a sudo rule for that
 // script only, and Muster's key locked to it.
 func hostInstall(pub string) string {
+	return "sudo bash -s <<'MUSTER'\nset -e\n" + hostInstallBody(pub) + "\nMUSTER"
+}
+
+// hostInstallBody makes the restricted muster account: its key may only run
+// the report script, through one sudoers line.
+func hostInstallBody(pub string) string {
 	opts := `command="sudo -n /usr/local/sbin/muster-report",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding`
-	return `sudo bash -s <<'MUSTER'
-set -e
-id muster >/dev/null 2>&1 || useradd --system --create-home --shell /bin/sh muster
+	return `id muster >/dev/null 2>&1 || useradd --system --create-home --shell /bin/sh muster
 install -d -m 700 -o muster -g muster ~muster/.ssh
 echo '` + opts + ` ` + strings.TrimSpace(pub) + `' > ~muster/.ssh/authorized_keys
 chown muster:muster ~muster/.ssh/authorized_keys && chmod 600 ~muster/.ssh/authorized_keys
@@ -234,8 +238,7 @@ cat > /usr/local/sbin/muster-report <<'MUSTER_REPORT'
 ` + strings.TrimRight(reportScript, "\n") + `
 MUSTER_REPORT
 chmod 755 /usr/local/sbin/muster-report
-echo 'muster ALL=(root) NOPASSWD: /usr/local/sbin/muster-report' > /etc/sudoers.d/muster && chmod 440 /etc/sudoers.d/muster
-MUSTER`
+echo 'muster ALL=(root) NOPASSWD: /usr/local/sbin/muster-report' > /etc/sudoers.d/muster && chmod 440 /etc/sudoers.d/muster`
 }
 
 func collectSSH(ctx context.Context, a *App, c *Conn) error {

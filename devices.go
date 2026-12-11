@@ -694,3 +694,28 @@ func (a *App) apiDeviceUnpair(w http.ResponseWriter, r *http.Request) {
 	a.removeDevice(deviceOf(r))
 	jsonOut(w, 200, map[string]bool{"ok": true})
 }
+
+// addDeviceCmd adds a device without a QR code, for automation and diagnostics
+// run beside the server (docker exec). It prints the device id and key once:
+// whoever holds them has a paired phone's access.
+func addDeviceCmd(cfg Config, name string) (map[string]string, error) {
+	a, done, err := cliApp(cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	id, dk := make([]byte, chIDLen), make([]byte, 32)
+	_, _ = rand.Read(id)
+	_, _ = rand.Read(dk)
+	sealed, err := a.st.sealJSON(dk)
+	if err != nil {
+		return nil, err
+	}
+	hid := hex.EncodeToString(id)
+	if _, err := a.st.exec(`INSERT INTO devices(id,name,platform,model,app_version,key,created) VALUES(?,?,?,?,?,?,?)`,
+		hid, trunc(strings.TrimSpace(name), 80), "cli", "", "", sealed, now()); err != nil {
+		return nil, err
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	return map[string]string{"id": b64(id), "key": b64(dk), "device_id": hid}, nil
+}

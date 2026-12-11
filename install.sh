@@ -79,7 +79,7 @@ EOF
     want="${2:-}"; before=""
     if running; then
       before=$(docker exec muster muster version 2>&1 || true)
-      f="muster-$(date +%Y%m%d-%H%M%S)-before-update.db"
+      f="muster-$(date +%Y%m%d-%H%M%S)-before-update.tar.gz"
       backup_to "$f" && echo "Backed up first: $DIR/backups/$f"
     fi
     take_file compose.yaml
@@ -129,26 +129,28 @@ EOF
     done
     rm -f "$DIR/compose.yaml.new" "$DIR/.env.tmp"
     n=0
-    while IFS= read -r f; do rm -f "$f"; n=$((n + 1)); done < <(find "$DIR/backups" -maxdepth 1 -name 'muster-*.db' -printf '%T@ %p\n' 2>/dev/null | sort -rn | tail -n +"$((KEEP_BACKUPS + 1))" | cut -d' ' -f2-)
+    while IFS= read -r f; do rm -f "$f"; n=$((n + 1)); done < <(find "$DIR/backups" -maxdepth 1 \( -name 'muster-*.db' -o -name 'muster-*.tar.gz' \) -printf '%T@ %p\n' 2>/dev/null | sort -rn | tail -n +"$((KEEP_BACKUPS + 1))" | cut -d' ' -f2-)
     echo "Removed $removed unused image(s) and $n old backup(s). Kept the newest $KEEP_BACKUPS backups."
     ;;
 
   backup)
     need_install
-    f="muster-$(date +%Y%m%d-%H%M%S).db"
+    f="muster-$(date +%Y%m%d-%H%M%S).tar.gz"
     backup_to "$f"
     echo "Backup saved: $DIR/backups/$f"
+    echo "It holds the database and every key, so it can be restored on another machine."
     ;;
 
   restore)
+    # Works on a fresh install too, which is how Muster moves to another machine.
     need_root; need_install
-    f="${2:-}"; [ -f "$f" ] || { echo "Usage: restore /path/to/muster-backup.db"; exit 1; }
+    f="${2:-}"; [ -f "$f" ] || { echo "Usage: restore /path/to/muster-backup.tar.gz"; exit 1; }
+    f=$(realpath "$f")
     compose stop muster
-    cp "$DIR/state/muster.db" "$DIR/state/muster.db.before-restore" 2>/dev/null || true
-    rm -f "$DIR/state/muster.db-wal" "$DIR/state/muster.db-shm"
-    cp "$f" "$DIR/state/muster.db" && chown "$OWNER": "$DIR/state/muster.db"
+    img=$(docker inspect --format '{{.Config.Image}}' muster)
+    docker run --rm --user "$(get_env PUID):$(get_env PGID)" -v "$DIR/state:/state" -v "$f:/restore/backup:ro" --entrypoint muster "$img" restore /restore/backup
     compose start muster
-    echo "Restored from $f. The previous database is at $DIR/state/muster.db.before-restore."
+    if wait_healthy; then echo "Restored from $f. What it replaced is in $DIR/state/before-restore-*."; else echo "Muster isn't answering after the restore. See: docker logs muster"; exit 1; fi
     ;;
 
   status)

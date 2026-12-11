@@ -353,14 +353,18 @@ func init() {
 				}
 				return out, nil
 			}},
-		{Name: "host_setup", Description: "The one-time setup to run as root on a Linux host before adding it: it creates a muster user whose key can only run the read-only report. Returns the shell text and Muster's public key.",
+		{Name: "host_setup", Description: "How to add a Linux host. join is the one-line command to run on the host (it sets up a muster user whose key can only run the read-only report, then enrolls the host with its SSH key pinned); it is empty when no command is live, so call new_join_command. setup is the same account setup by hand, to run before adding the host yourself.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
 				signer, err := sshSigner(a.cfg.StateDir)
 				if err != nil {
 					return nil, err
 				}
 				pub := string(sshAuthorizedKey(signer))
-				return map[string]string{"public_key": strings.TrimSpace(pub), "setup": hostInstall(pub)}, nil
+				out := map[string]any{"public_key": strings.TrimSpace(pub), "setup": hostInstall(pub)}
+				if j, ok := a.st.liveJoin(); ok {
+					out["join"] = a.joinInfo(j)
+				}
+				return out, nil
 			}},
 		{Name: "wiki_status", Description: "The last Obsidian sync: host notes matched, active host notes with no asset, assets with no host note, status notes written.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
@@ -372,6 +376,15 @@ func init() {
 			}},
 
 		// ---- changes ----
+		{Name: "new_join_command", Write: true, Description: "Make a new one-line join command for adding Linux hosts (the old one stops working). It works on any number of hosts for 24 hours; run it on each host, and remove with the returned remove command.",
+			Params: []Param{sp("tier", tierDesc+" Default internal.", false)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				j, err := a.st.currentJoin(true, in.str("tier"))
+				if err != nil {
+					return nil, err
+				}
+				return a.joinInfo(j), nil
+			}},
 		{Name: "add_connection", Write: true, Description: "Add or replace a connection and run its first check. kind ssh needs host (run host_setup on the host first); proxmox needs url, token_id and secret; truenas needs url and secret; obsidian needs url, secret, folder (the wiki's hosts folder) and out (Muster's own folder). Certificates and SSH host keys are pinned on first contact.",
 			Params: []Param{sp("kind", "ssh, proxmox, truenas or obsidian", true), sp("name", "name in Muster; for ssh, the asset name", true), sp("tier", tierDesc, false),
 				sp("host", "ssh: address", false), ip("port", "ssh: port, default 22", false), sp("user", "ssh: user, default muster", false),

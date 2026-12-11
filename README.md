@@ -23,13 +23,15 @@ Muster installs into `~/muster`. Every command is one line:
 | Start | `... \| sudo bash -s -- up` |
 | Clean up | `... \| sudo bash -s -- cleanup` |
 | Back up | `... \| sudo bash -s -- backup` |
-| Restore | `... \| sudo bash -s -- restore ~/muster/backups/<file>.db` |
+| Restore or move | `... \| sudo bash -s -- restore <file>.tar.gz` |
 | Status | `... \| sudo bash -s -- status` |
 | Uninstall | `... \| sudo bash -s -- uninstall` |
 
-Every update backs up the database first, then prints the command to go back. Clean up removes Muster images that no container uses, leftover files from updates, and all but the newest 14 backups. Stop and uninstall never delete your settings or backups.
+A backup is one file with the database and every key, so it also moves Muster: install on the new machine, then restore the file there. Paired phones keep working. Settings has a Download backup button too.
 
-To add many Linux hosts from a shell: run `docker exec muster muster host-setup` and paste its output on each host, then `docker exec muster muster add-host <name> <address> <internet|core|internal>`.
+Every update backs up first, then prints the command to go back. Clean up removes Muster images that no container uses, leftover files from updates, and all but the newest 14 backups. Stop and uninstall never delete your settings or backups.
+
+**Add a Linux host.** Copy the command under Settings → Add a Linux host (or run `docker exec muster muster join`) and run it on the host. It sets up a `muster` account that can only run the read-only report, adds the host with its SSH key pinned, and prints the first check. One command works on any number of hosts for 24 hours. Add `-s -- --remove` after `sudo sh` to take a host off again.
 
 **AI agents.** Muster has an MCP server and a REST API. Create a token under Settings → Agents and API, then point an MCP client at `https://<server-ip>:39417/mcp` with the header `Authorization: Bearer <token>`. On the Docker host itself, `docker exec -i muster muster mcp` works with no token. A read-only token can see everything; a full-access token can also add connections, set tiers and maintenance, and accept risk.
 

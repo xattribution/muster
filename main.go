@@ -4,8 +4,8 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -79,7 +79,7 @@ func main() {
 		os.Exit(healthcheck(cfg))
 	case "backup":
 		if len(os.Args) < 3 {
-			fmt.Fprintln(os.Stderr, "usage: muster backup /backups/<file>.db")
+			fmt.Fprintln(os.Stderr, "usage: muster backup /backups/<file>.tar.gz")
 			os.Exit(2)
 		}
 		if err := backupTo(cfg, os.Args[2]); err != nil {
@@ -87,6 +87,16 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("saved", os.Args[2])
+	case "restore":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: muster restore <backup file> (with the server stopped)")
+			os.Exit(2)
+		}
+		if err := restoreFrom(cfg, os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("restored from", os.Args[2])
 	case "reset-password":
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: muster reset-password <new password>")
@@ -127,13 +137,66 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "device":
+		if len(os.Args) < 4 || (os.Args[2] != "add" && os.Args[2] != "remove") {
+			fmt.Fprintln(os.Stderr, "usage: muster device add <name> | device remove <id>")
+			os.Exit(2)
+		}
+		if os.Args[2] == "remove" {
+			st, err := openStore(dbPath(cfg))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			res, err := st.exec(`DELETE FROM devices WHERE id=?`, os.Args[3])
+			st.db.Close()
+			if n, _ := res.RowsAffected(); err != nil || n == 0 {
+				fmt.Fprintln(os.Stderr, "no such device")
+				os.Exit(1)
+			}
+			fmt.Println("removed; restart Muster to drop its bridge trust")
+			return
+		}
+		out, err := addDeviceCmd(cfg, os.Args[3])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		b, _ := json.Marshal(out)
+		fmt.Println(string(b))
+	case "join":
+		st, err := openStore(dbPath(cfg))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		tier := ""
+		if len(os.Args) > 2 {
+			tier = os.Args[2]
+		}
+		j, err := st.currentJoin(tier != "", tier)
+		if err == nil {
+			certs, cerr := newCertSource(cfg)
+			if cerr != nil {
+				err = cerr
+			} else {
+				a := newApp(cfg, st, certs)
+				info := a.joinInfo(j)
+				fmt.Printf("Run this on each new host (until %s, tier %s):\n\n  %s\n", info["expires"], j.Tier, info["command"])
+			}
+		}
+		st.db.Close()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "add-host":
 		if err := addHostCmd(cfg, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port] | call <tool> [json] | mcp | token create|list|revoke")
+		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | restore <file> | join [tier] | device add <name> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port] | call <tool> [json] | mcp | token create|list|revoke")
 		os.Exit(2)
 	}
 }
@@ -196,20 +259,6 @@ func healthcheck(cfg Config) int {
 }
 
 // backupTo writes a consistent copy of the database with VACUUM INTO.
-func backupTo(cfg Config, dst string) error {
-	if _, err := os.Stat(dst); err == nil {
-		return fmt.Errorf("%s already exists", dst)
-	}
-	db, err := sql.Open("sqlite", "file:"+dbPath(cfg)+"?_pragma=busy_timeout(10000)")
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	if _, err := db.Exec(`VACUUM INTO ?`, dst); err != nil {
-		return err
-	}
-	return os.Chmod(dst, 0o600)
-}
 
 func resetPassword(cfg Config, pw string) error {
 	st, err := openStore(dbPath(cfg))
