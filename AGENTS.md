@@ -2,7 +2,9 @@
 
 Muster is a single-pane management system for Jared's homelab: one posture number (the weighted share of assets inside their fix windows), the suspense of every finding, update history with rollback, backups and snapshots, and a fixed catalog of actions, on the web and in an Android app that keeps control off-network.
 
-**Status: design stage.** No application code yet. The screens live on the design canvas: https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1
+**Status:** milestone 1 is built (see the milestone table in `docs/DESIGN.md` section 2). The screens live on the design canvas: https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1
+
+Go 1.26.9 (`GOTOOLCHAIN=go1.26.9` fetches it). Run `go vet ./... && go test ./...` before every push. To look at the UI with sample data: `SEED_DIR=/tmp/mstate go test -run TestSeedDemo .`, then `MUSTER_STATE=/tmp/mstate MUSTER_ADDR=127.0.0.1:39417 go run .` and sign in as `jared` / `correct horse battery`.
 
 ## Read before changing anything
 

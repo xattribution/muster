@@ -1,0 +1,26 @@
+{{define "content"}}{{$d := .Data}}
+<main>
+<section>
+<h1 class="sec">Assets</h1>
+{{if not $d.Tiers}}<div class="pane pad">No assets yet. <a href="/settings" style="color: var(--link)">Connect a system</a> and its assets appear here.</div>{{end}}
+{{range $d.Tiers}}{{$t := .}}
+<div style="margin: 18px 4px 8px; display: flex; gap: 10px; align-items: baseline"><span class="b" style="font-size: 17px">{{.Name}}</span><span class="small faint">Weight {{.Weight}}, {{.Summary}}</span></div>
+<div class="pane scroll">
+<table class="t" style="min-width: 760px">
+<thead><tr><th scope="col" style="width: 26%">Asset</th><th scope="col" style="width: 26%">What it is</th><th scope="col" style="width: 16%">Reported</th><th scope="col" style="width: 32%">Tier</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td><a class="b" style="text-decoration: none" href="/assets/{{.Asset.ID}}">{{.Asset.Name}}</a>{{if .ExcludedBy}}<div class="small faint">{{.ExcludedBy}}</div>{{end}}</td>
+<td class="muted">{{.Asset.Label}}</td>
+<td {{if .Silent}}style="color: var(--bad)"{{else}}class="muted"{{end}}>{{.Reported}}</td>
+<td><form method="post" action="/assets/{{.Asset.ID}}" style="display: flex; gap: 8px; align-items: center"><input type="hidden" name="do" value="tier"><input type="hidden" name="back" value="/assets">
+<select name="tier" aria-label="Tier for {{.Asset.Name}}">{{$cur := .Asset.Tier}}{{range $d.All}}<option value="{{.}}" {{if eq . $cur}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select>
+<button class="btn" type="submit">Save</button></form></td>
+</tr>{{end}}
+</tbody>
+</table>
+</div>
+{{end}}
+</section>
+</main>
+{{end}}

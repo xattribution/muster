@@ -1,0 +1,12 @@
+{{define "content"}}
+<main style="max-width: 460px; padding-top: 64px">
+<h1 style="margin: 0; font-size: 34px; font-weight: 600">Muster</h1>
+<form class="pane pad" method="post" action="/setup" style="display: flex; flex-direction: column; gap: 16px">
+<label class="field">Setup key, from <span class="id">docker logs muster</span><input name="key" autocomplete="off" required autofocus></label>
+<label class="field">Username<input name="name" autocomplete="username" required></label>
+<label class="field">Password, 12 characters or more<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
+<label class="field">Password again<input name="password2" type="password" autocomplete="new-password" minlength="12" required></label>
+<button class="btn pri" type="submit">Create account</button>
+</form>
+</main>
+{{end}}

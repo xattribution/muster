@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# muster-report: prints this host's state as one JSON object for Muster. Read-only.
+# Installed as /usr/local/sbin/muster-report (root-owned). Muster's SSH key can run
+# only this script, through sudo, by a forced command in ~muster/.ssh/authorized_keys.
+set -u
+export LC_ALL=C
+esc() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/ }; printf '%s' "${s//$'\n'/ }"; }
+first=1; sep() { if [ $first -eq 1 ]; then first=0; else printf ','; fi; }
+
+. /etc/os-release 2>/dev/null || true
+running=$(uname -r)
+installed=$(ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's|/boot/vmlinuz-||' | sort -V | tail -n1)
+reboot=false; [ -f /var/run/reboot-required ] && reboot=true
+[ -n "$installed" ] && [ "$installed" != "$running" ] && reboot=true
+lists=$(find /var/lib/apt/lists -maxdepth 1 -type f -name '*Packages*' -printf '%T@\n' 2>/dev/null | sort -n | tail -n1 | cut -d. -f1)
+unattended=false
+if [ -f /etc/apt/apt.conf.d/20auto-upgrades ] && grep -q 'Unattended-Upgrade "1"' /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null; then unattended=true; fi
+
+printf '{"v":1,"hostname":"%s","os":"%s","kernel_running":"%s","kernel_installed":"%s","reboot_required":%s,"lists_mtime":%s,"unattended":%s,"uptime_s":%s' \
+  "$(esc "$(hostname)")" "$(esc "${PRETTY_NAME:-unknown}")" "$(esc "$running")" "$(esc "$installed")" "$reboot" "${lists:-0}" "$unattended" "$(cut -d. -f1 /proc/uptime)"
+
+# pending packages: "Inst name [old] (new origin:release [arch])"
+printf ',"packages":['
+first=1
+if command -v apt-get >/dev/null; then
+  apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | awk '/^Inst /' | while read -r _ name rest; do
+    old=$(printf '%s' "$rest" | sed -n 's/^\[\([^]]*\)\].*/\1/p')
+    new=$(printf '%s' "$rest" | sed -n 's/.*(\([^ ]*\) .*/\1/p')
+    origin=$(printf '%s' "$rest" | sed -n 's/.*([^ ]* \([^[]*\) \[.*/\1/p')
+    sec=false; case "$origin" in *security*|*Security*) sec=true ;; esac
+    sep; printf '{"name":"%s","from":"%s","to":"%s","origin":"%s","security":%s}' "$(esc "$name")" "$(esc "$old")" "$(esc "$new")" "$(esc "$origin")" "$sec"
+  done
+fi
+printf ']'
+
+# listening sockets (address and port; process names need root, which this has through sudo)
+printf ',"listening":['
+first=1
+ss -H -tulnp 2>/dev/null | awk '{print $1, $5, $7}' | sort -u | while read -r proto addr procs; do
+  proc=$(printf '%s' "$procs" | sed -n 's/.*(("\([^"]*\)".*/\1/p')
+  sep; printf '{"proto":"%s","addr":"%s","proc":"%s"}' "$(esc "$proto")" "$(esc "$addr")" "$(esc "$proc")"
+done
+printf ']'
+
+# accounts that can log in, admins, and SSH keys
+printf ',"users":['
+first=1
+awk -F: '$7 !~ /(nologin|false|sync|halt|shutdown)$/ {print $1":"$3":"$6}' /etc/passwd | while IFS=: read -r u uid home; do
+  keys=""
+  if [ -r "$home/.ssh/authorized_keys" ]; then
+    keys=$(ssh-keygen -lf "$home/.ssh/authorized_keys" 2>/dev/null | awk '{print $2"|"$3}' | paste -sd ';' -)
+  fi
+  sep; printf '{"name":"%s","uid":%s,"keys":"%s"}' "$(esc "$u")" "$uid" "$(esc "$keys")"
+done
+printf ']'
+admins=$(getent group sudo wheel admin 2>/dev/null | cut -d: -f4 | tr ',' '\n' | sed '/^$/d' | sort -u | paste -sd ',' -)
+printf ',"admins":"%s"}\n' "$(esc "$admins")"

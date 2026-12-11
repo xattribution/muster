@@ -1,0 +1,73 @@
+{{define "content"}}{{$d := .Data}}
+<main>
+<section>
+<h1 class="sec">Connections</h1>
+<div class="pane">
+{{if not $d.Conns}}<div class="empty">Nothing connected yet. Add a system below.</div>{{end}}
+{{range $d.Conns}}
+<div class="line" style="flex-wrap: wrap">
+<div class="grow"><div class="b">{{.Name}}</div><div class="small faint">{{kindLabel .Kind}}{{if .Host}}, {{.Host}}{{end}}{{if .URL}}, {{.URL}}{{end}}</div></div>
+{{if .LastErr}}<span class="k k-over" title="{{.LastErr}}">Failing</span>{{else if .LastOK}}<span class="k k-ok">OK {{clock .LastOK}}</span>{{else}}<span class="k k-open">Not run</span>{{end}}
+<form method="post" action="/settings/conns/{{.ID}}/run"><button class="btn" type="submit">Check now</button></form>
+<details><summary class="small">Remove</summary>
+<form method="post" action="/settings/conns/{{.ID}}/delete" style="display: flex; gap: 8px; margin-top: 8px"><input name="confirm" placeholder="Type {{.Name}}" aria-label="Type the name to confirm"><button class="btn danger" type="submit">Remove</button></form>
+</details>
+{{if .LastErr}}<div class="small" style="flex: 1 1 100%; color: var(--bad)">{{.LastErr}}</div>{{end}}
+</div>
+{{end}}
+</div>
+</section>
+
+<div class="row">
+<section class="col-main">
+<h2 class="sec">Add a Linux host</h2>
+<div class="pane pad" style="display: flex; flex-direction: column; gap: 16px">
+<div>
+<div class="small faint" style="margin-bottom: 8px">1. On the host, paste this once. It adds a <span class="id">muster</span> user whose key can only run the read-only report.</div>
+<pre class="code">{{$d.Install}}</pre>
+</div>
+<form method="post" action="/settings/conns" style="display: flex; flex-direction: column; gap: 12px">
+<div class="small faint">2. Then add it here.</div>
+<input type="hidden" name="kind" value="ssh">
+<div style="display: flex; gap: 12px; flex-wrap: wrap">
+<label class="field grow">Name in Muster<input name="name" required placeholder="pve1"></label>
+<label class="field grow">Address<input name="host" required placeholder="192.168.5.100 or pve1.tail1234.ts.net"></label>
+<label class="field" style="width: 100px">Port<input name="port" type="number" value="22"></label>
+<label class="field">Tier<select name="tier">{{range $d.Tiers}}<option value="{{.}}" {{if eq . "internal"}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select></label>
+</div>
+<button class="btn pri" type="submit" style="align-self: flex-start">Add and check</button>
+</form>
+</div>
+</section>
+
+<section class="col-side" style="max-width: 520px; display: flex; flex-direction: column; gap: 24px">
+<div>
+<h2 class="sec">Add Proxmox</h2>
+<form method="post" action="/settings/conns" class="pane pad" style="display: flex; flex-direction: column; gap: 12px">
+<input type="hidden" name="kind" value="proxmox">
+<label class="field">Name<input name="name" required placeholder="cluster"></label>
+<label class="field">Address<input name="url" required placeholder="https://192.168.5.100:8006"></label>
+<label class="field">Token id, with the PVEAuditor role<input name="token_id" required placeholder="muster@pve!muster"></label>
+<label class="field">Token secret<input name="secret" type="password" required autocomplete="off"></label>
+<button class="btn pri" type="submit" style="align-self: flex-start">Add and check</button>
+</form>
+</div>
+<div>
+<h2 class="sec">Add TrueNAS</h2>
+<form method="post" action="/settings/conns" class="pane pad" style="display: flex; flex-direction: column; gap: 12px">
+<input type="hidden" name="kind" value="truenas">
+<label class="field">Name<input name="name" required placeholder="truenas"></label>
+<label class="field">Address<input name="url" required placeholder="https://192.168.5.10"></label>
+<label class="field">API key<input name="secret" type="password" required autocomplete="off"></label>
+<label class="field">Tier<select name="tier">{{range $d.Tiers}}<option value="{{.}}" {{if eq . "core"}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select></label>
+<button class="btn pri" type="submit" style="align-self: flex-start">Add and check</button>
+</form>
+</div>
+</section>
+</div>
+<section>
+<h2 class="sec">Account</h2>
+<div class="pane"><div class="line"><span class="grow">Signed in</span><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form></div></div>
+</section>
+</main>
+{{end}}

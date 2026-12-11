@@ -1,0 +1,52 @@
+{{define "content"}}{{$d := .Data}}
+<main>
+<form method="post" action="/policy" class="row">
+<div class="col-main" style="display: flex; flex-direction: column; gap: 24px">
+<section>
+<h1 class="sec">Fix windows<span class="legend"><span><span class="dot" style="background: var(--bad)"></span>3 d or less</span><span><span class="dot" style="background: var(--soon)"></span>4 to 7 d</span></span></h1>
+<div class="pane scroll">
+<table class="t" style="min-width: 560px">
+<thead><tr><th scope="col" style="width: 34%">Severity, days from the fix</th>{{range $d.Tiers}}<th scope="col" class="r" style="width: 22%">{{index $d.Labels .}}</th>{{end}}</tr></thead>
+<tbody>
+{{range $s := $d.Severities}}<tr><th scope="row" style="font-weight: 400; text-align: left; padding: 5px 16px; border-bottom: 1px solid var(--rule); color: var(--ink)">{{index $d.SevLabels $s}}</th>
+{{range $t := $d.Tiers}}{{$v := index (index $d.P.Windows $s) $t}}<td class="r" style="{{if and (gt $v 0) (le $v 3)}}background: var(--bad-c){{else if and (gt $v 3) (le $v 7)}}background: var(--soon-c){{end}}"><input class="num" name="w_{{$s}}_{{$t}}" value="{{if gt $v 0}}{{$v}}{{end}}" placeholder="Off" inputmode="numeric" aria-label="{{$s}}, {{$t}}"> <span class="faint">d</span></td>{{end}}
+</tr>{{end}}
+</tbody>
+</table>
+</div>
+</section>
+<section>
+<h2 class="sec">Asset credit</h2>
+<div class="pane">
+<table class="t">
+<thead><tr><th scope="col" style="width: 16%">Credit</th><th scope="col" style="width: 84%">When</th></tr></thead>
+<tbody>
+<tr><td><span class="k k-ok">1</span></td><td>Nothing overdue, and answering</td></tr>
+<tr><td><span class="k k-over">0.5</span></td><td>Only medium, low or hygiene items overdue</td></tr>
+<tr><td><span class="k k-over">0</span></td><td>A KEV, critical or high item overdue, or silent past the limit</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+</div>
+<div class="col-side" style="display: flex; flex-direction: column; gap: 24px">
+<section>
+<h2 class="sec">Clock</h2>
+<div class="pane">
+<label class="line"><span class="grow">Official muster</span><input class="num" name="muster" value="{{$d.P.MusterTime}}" aria-label="Muster time"></label>
+<label class="line"><span class="grow">Count as silent after</span><input class="num" name="silent" value="{{$d.P.SilentHours}}" inputmode="numeric"> <span class="faint">h</span></label>
+<label class="line"><span class="grow">Accept risk for at most</span><input class="num" name="maxrisk" value="{{$d.P.MaxRiskDays}}" inputmode="numeric"> <span class="faint">d</span></label>
+<label class="line"><span class="grow">Backup target</span><input class="num" name="backup" value="{{$d.P.BackupDays}}" inputmode="numeric"> <span class="faint">d</span></label>
+</div>
+</section>
+<section>
+<h2 class="sec">Weights</h2>
+<div class="pane">
+{{range $d.Tiers}}<label class="line"><span class="grow">{{index $d.Labels .}}</span><input class="num" name="weight_{{.}}" value="{{index $d.P.Weights .}}" inputmode="decimal"></label>{{end}}
+</div>
+</section>
+<button class="btn pri" type="submit" style="align-self: flex-start">Save policy</button>
+</div>
+</form>
+</main>
+{{end}}

@@ -1,0 +1,129 @@
+{{define "content"}}{{$d := .Data}}{{$a := $d.A}}
+<main>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px">
+<div>
+<div class="small faint"><a href="/assets" style="color: var(--link); text-decoration: none">Assets</a> › {{tier $a.Tier}}</div>
+<h1 style="margin: 2px 0 0; font-size: 34px; font-weight: 600">{{$a.Name}}</h1>
+</div>
+{{if $d.InMaint}}<span class="k k-open" style="height: 30px; font-size: 15px">In maintenance until {{day $a.MaintUntil}}</span>
+{{else if eq $d.Credit.State "silent"}}<span class="k k-unk" style="height: 30px; font-size: 15px">{{$d.Credit.Why}}</span>
+{{else if eq $d.Credit.State "in"}}<span class="k k-ok" style="height: 30px; font-size: 15px">In policy</span>
+{{else}}<span class="k k-over" style="height: 30px; font-size: 15px">{{$d.Credit.Why}}</span>{{end}}
+</div>
+
+<div class="pane" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr))">
+<div class="pad" style="border-right: 1px solid var(--rule)"><div class="small faint">What it is</div><div class="b" style="font-size: 17px; margin-top: 2px">{{if $a.Label}}{{$a.Label}}{{else}}{{$a.Kind}}{{end}}</div></div>
+<div class="pad" style="border-right: 1px solid var(--rule)"><div class="small faint">Last report</div><div class="b" style="font-size: 17px; margin-top: 2px">{{clock $a.LastSeen}}</div></div>
+<div class="pad" style="border-right: 1px solid var(--rule)"><div class="small faint">Weight</div><div class="b" style="font-size: 17px; margin-top: 2px">{{$d.Credit.Weight}}</div></div>
+<div class="pad"><div class="small faint">Credit now</div><div class="b" style="font-size: 17px; margin-top: 2px; color: {{if eq $d.Credit.Credit 1.0}}var(--ok){{else}}var(--bad){{end}}">{{credit $d.Credit.Credit}}</div></div>
+</div>
+
+<div class="row">
+<div class="col-main" style="display: flex; flex-direction: column; gap: 24px">
+<section>
+<h2 class="sec">Findings<span class="legend">{{len $d.Open}} open</span></h2>
+<div class="pane">
+{{if not $d.Open}}<div class="empty">Nothing open.</div>{{else}}
+<table class="t">
+<thead><tr><th scope="col" style="width: 38%">Finding</th><th scope="col" style="width: 14%">Severity</th><th scope="col" style="width: 14%">Fix since</th><th scope="col" style="width: 12%">Window</th><th scope="col" style="width: 22%">State</th></tr></thead>
+<tbody>
+{{range $d.Open}}<tr>
+<td>{{.F.Title}}{{if .F.Detail}}<div class="small faint id">{{.F.Detail}}</div>{{end}}</td>
+<td class="muted">{{sev .F.Severity}}</td>
+<td class="muted">{{day .F.Released}}</td>
+<td class="muted">{{if .F.Due}}{{.Win}}{{else}}None{{end}}</td>
+<td><span class="k {{.Tag.Class}}">{{.Tag.Text}}</span></td>
+</tr>{{end}}
+</tbody>
+</table>{{end}}
+</div>
+{{range $d.Open}}{{if and .F.Due (not .F.Excepted)}}
+<details style="margin: 12px 4px 0"><summary>Accept the risk on "{{.F.Title}}"</summary>
+<form method="post" action="/findings/{{.F.ID}}/risk" class="pane pad" style="margin-top: 10px; display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end">
+<label class="field grow">Reason<input name="reason" required maxlength="200"></label>
+<label class="field">Days, up to {{$d.MaxRisk}}<input name="days" type="number" min="1" max="{{$d.MaxRisk}}" value="30" style="width: 100px"></label>
+<button class="btn" type="submit">Accept risk</button>
+</form>
+</details>{{end}}{{end}}
+</section>
+
+{{if $d.Host}}
+<section>
+<h2 class="sec">Host</h2>
+<div class="pane">
+<div class="line"><span class="grow muted">System</span><span>{{$d.Host.OS}}</span></div>
+<div class="line"><span class="grow muted">Running kernel</span><span class="id" {{if ne $d.Host.KernelRunning $d.Host.KernelInstalled}}style="text-decoration: line-through; color: var(--ink-3)"{{end}}>{{$d.Host.KernelRunning}}</span>{{if and $d.Host.KernelInstalled (ne $d.Host.KernelRunning $d.Host.KernelInstalled)}}<span class="id" style="color: var(--ok)">{{$d.Host.KernelInstalled}}</span>{{end}}</div>
+<div class="line"><span class="grow muted">Pending packages</span><span class="b">{{$d.Host.Pending}}</span></div>
+<div class="line"><span class="grow muted">Automatic security updates</span><span>{{if $d.Host.Unattended}}On{{else}}Off{{end}}</span></div>
+{{range $d.Host.Security}}<div class="line"><span class="grow muted">Security update</span><span class="id">{{.}}</span></div>{{end}}
+</div>
+</section>
+{{end}}
+{{if $d.Guest}}
+<section>
+<h2 class="sec">Backups</h2>
+<div class="pane">
+<div class="line"><span class="grow muted">Guest</span><span>{{$d.Guest.Type}} {{$d.Guest.VMID}} on {{$d.Guest.Node}}</span></div>
+<div class="line"><span class="grow muted">Last good backup</span><span class="b">{{if $d.Guest.LastBackup}}{{clock $d.Guest.LastBackup}}{{else}}None found{{end}}</span></div>
+<div class="line"><span class="grow muted">Backups kept</span><span>{{$d.Guest.Backups}}</span></div>
+</div>
+</section>
+{{end}}
+{{if $d.NAS}}
+<section>
+<h2 class="sec">TrueNAS</h2>
+<div class="pane">
+<div class="line"><span class="grow muted">Release</span><span class="id" {{if $d.NAS.NewVer}}style="text-decoration: line-through; color: var(--ink-3)"{{end}}>{{$d.NAS.Version}}</span>{{if $d.NAS.NewVer}}<span class="id" style="color: var(--ok)">{{$d.NAS.NewVer}}</span>{{end}}</div>
+<div class="line"><span class="grow muted">Apps</span><span>{{$d.NAS.Apps}}</span></div>
+<div class="line"><span class="grow muted">Last good replication</span><span>{{if $d.NAS.LastRepl}}{{clock $d.NAS.LastRepl}}{{else}}None{{end}}</span></div>
+</div>
+</section>
+{{end}}
+{{if $d.App}}
+<section>
+<h2 class="sec">App</h2>
+<div class="pane">
+<div class="line"><span class="grow muted">Version</span><span class="id">{{$d.App.Version}}</span></div>
+<div class="line"><span class="grow muted">State</span><span>{{$d.App.State}}</span></div>
+<div class="line"><span class="grow muted">Runs on</span><span>{{$d.App.Host}}</span></div>
+</div>
+</section>
+{{end}}
+</div>
+
+<aside class="col-side" style="display: flex; flex-direction: column; gap: 24px">
+<section>
+<h2 class="sec">Settings</h2>
+<div class="pane">
+<form method="post" action="/assets/{{$a.ID}}" class="line"><input type="hidden" name="do" value="tier">
+<span class="grow">Tier</span>
+<select name="tier" aria-label="Tier">{{range $d.Tiers}}<option value="{{.}}" {{if eq . $a.Tier}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select>
+<button class="btn" type="submit">Save</button></form>
+{{if $d.InMaint}}
+<form method="post" action="/assets/{{$a.ID}}" class="line"><input type="hidden" name="do" value="endmaint"><span class="grow">Maintenance{{if $a.MaintNote}}: {{$a.MaintNote}}{{end}}</span><button class="btn" type="submit">End now</button></form>
+{{else}}
+<form method="post" action="/assets/{{$a.ID}}" class="line" style="flex-wrap: wrap"><input type="hidden" name="do" value="maint">
+<span class="grow">Maintenance for</span><input name="days" type="number" min="1" max="90" value="3" style="width: 80px" aria-label="Days"><span class="muted">days</span>
+<input name="note" placeholder="Note" maxlength="200" style="flex: 1 1 100%" aria-label="Note">
+<button class="btn" type="submit">Start</button></form>
+{{end}}
+<form method="post" action="/assets/{{$a.ID}}" class="line">{{if $a.Hidden}}<input type="hidden" name="do" value="show"><span class="grow">Hidden, not counted</span><button class="btn" type="submit">Count again</button>{{else}}<input type="hidden" name="do" value="hide"><span class="grow">Stop counting this asset</span><button class="btn" type="submit">Hide</button>{{end}}</form>
+</div>
+</section>
+{{if $d.Children}}
+<section>
+<h2 class="sec">Runs here</h2>
+<div class="pane">{{range $d.Children}}<a class="line" href="/assets/{{.ID}}" style="text-decoration: none"><span class="grow b">{{.Name}}</span><span class="small faint">{{.Label}}</span></a>{{end}}</div>
+</section>
+{{end}}
+<section>
+<h2 class="sec">History</h2>
+<div class="pane">
+{{if not $d.Closed}}<div class="empty">Nothing closed yet.</div>{{end}}
+{{range $d.Closed}}<div class="line"><div class="grow"><div>{{.Title}}</div><div class="small faint">Closed {{clock .Closed}}, open {{span (sub .Closed .Opened)}}</div></div></div>{{end}}
+</div>
+</section>
+</aside>
+</div>
+</main>
+{{end}}

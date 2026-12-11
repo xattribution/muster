@@ -18,12 +18,20 @@ The concept comes from [brundles55/patch-watch](https://github.com/brundles55/pa
 
 **Non-goals.** Muster is not a SIEM, a log store, a general monitoring stack or a remote shell. It never runs free-form commands.
 
-## 2. Status
+## 2. Status and milestones
 
-Design stage. No application code exists yet. What exists:
+The design canvas has every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1>.
 
-- The design canvas, with every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1>
-- This file, [UI.md](UI.md), the README (written as the finished user guide), `compose.yaml` and `install.sh` (validated with `bash -n`, shellcheck and `docker compose config`).
+| Milestone | Scope | State |
+|---|---|---|
+| 1 | Server, SQLite store, sign-in with the setup key, policy, findings and posture engine, daily muster, review queue, collectors for Linux over SSH, Proxmox VE (guests and backups) and TrueNAS (release, apps, replication), web UI (Overview, Assets, Asset, Policy, Settings), image and CI | Built |
+| 2 | Action catalog with safety nets and health checks, Changes page with rollback, Backups page with snapshot and backup actions | Next |
+| 3 | Tailscale built in (tsnet), UniFi, Home Assistant, NPM, Cloudflare and Tailscale collectors, exposure-based tiers, OSV and Debian/Ubuntu tracker matching, KEV, Trivy image scans | Planned |
+| 4 | Burrow's device channel and the tethersys bridge, the Android app | Planned |
+
+**Severity in milestone 1.** Until flaw matching lands (milestone 3), severities come from the update itself: a package from a `-security` origin is high, other package updates are low, a reboot for a newer kernel is high, any other pending reboot is hygiene, a TrueNAS release or app update is medium, and a backup or replication past its target is hygiene. A backup finding opens when the backup passes its target and goes overdue after the hygiene window.
+
+**Code map.** `main.go` (config, commands), `store.go` (schema, sealing), `policy.go`, `engine.go` (findings, posture, muster, review), `collect.go` (connections, scheduler, pinned HTTPS), `collect_ssh.go` and `scripts/muster-report`, `collect_api.go` (Proxmox, TrueNAS), `auth.go`, `web.go` with `web/*.html` and `web/static/app.css`, `tls.go` (copied from Burrow). Tests: `engine_test.go` (including the simulated week), `collect_test.go` (fake SSH, Proxmox and TrueNAS servers, pinning), `web_test.go` (setup, sign-in, cross-site posts, policy). `demo_test.go` seeds sample data for looking at the UI.
 
 ## 3. Project conventions
 

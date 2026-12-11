@@ -1,0 +1,123 @@
+{{define "content"}}{{$d := .Data}}
+<main>
+{{if not $d.P.HasAssets}}
+<section>
+<h2 class="sec">Nothing connected yet</h2>
+<div class="pane pad" style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap">
+<span class="grow">Connect a Linux host, Proxmox or TrueNAS, and posture appears here after the first check.</span>
+<a class="btn pri" href="/settings">Connect a system</a>
+</div>
+</section>
+{{else}}
+<div class="row">
+<section class="col-side">
+<h2 class="sec">Posture<button class="btn info" type="button" aria-label="How posture is scored" title="Weighted share of assets inside their fix windows. The official value is taken at each day's muster; this is the value now.">i</button></h2>
+<div class="pane pad" style="display: flex; flex-direction: column; gap: 18px">
+<div style="display: flex; align-items: flex-end; gap: 12px">
+<span class="big">{{$d.Value}}%</span>
+<span class="muted" style="padding-bottom: 4px; white-space: nowrap">in policy</span>
+<span class="grow"></span>
+<span class="small faint" style="text-align: right; padding-bottom: 2px">{{if $d.Prev}}{{pct $d.Prev.Value}}% on {{short $d.Prev.TS}}<br>{{end}}Next muster {{$d.NextMuster}}</span>
+</div>
+<div>
+<div class="stack" role="img" aria-label="{{$d.BarIn}} in policy, {{$d.BarOut}} out, {{$d.BarSilent}} not answering">
+{{if $d.BarIn}}<div style="flex: {{$d.BarIn}}; background: var(--ok)"></div>{{end}}{{if $d.BarOut}}<div style="flex: {{$d.BarOut}}; background: var(--bad)"></div>{{end}}{{if $d.BarSilent}}<div style="flex: {{$d.BarSilent}}; background: var(--unk)"></div>{{end}}
+</div>
+<div class="legend small muted" style="display: flex; gap: 20px; margin-top: 10px; flex-wrap: wrap">
+<span><span class="dot" style="background: var(--ok)"></span>{{$d.BarIn}} in policy</span><span><span class="dot" style="background: var(--bad)"></span>{{$d.BarOut}} out</span><span><span class="dot" style="background: var(--unk)"></span>{{$d.BarSilent}} not answering</span>{{if $d.P.Maint}}<span>{{$d.P.Maint}} in maintenance</span>{{end}}
+</div>
+</div>
+<div class="well">
+{{if $d.HasTrend}}
+<svg viewBox="0 0 340 90" role="img" aria-label="Posture at each muster" style="display: block; width: 100%; height: 90px">
+<line x1="0" y1="{{$d.Y95}}" x2="340" y2="{{$d.Y95}}" stroke="var(--ink-3)" stroke-dasharray="4 4"></line>
+<path d="{{$d.Path}}" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round"></path>
+</svg>
+<div class="small faint" style="display: flex; justify-content: space-between; margin-top: 6px"><span>{{$d.TrendFrom}}</span><span>Target 95%</span><span>Today</span></div>
+{{else}}<div class="small faint" style="padding: 12px 4px">The trend fills in after two musters.</div>{{end}}
+</div>
+{{if $d.Costing}}
+<div>
+<div class="small faint" style="padding-bottom: 6px">Costing points</div>
+{{range $d.Costing}}<a href="/assets/{{.Asset.ID}}" style="display: flex; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--rule); text-decoration: none"><span class="b" style="width: 110px">{{.Asset.Name}}</span><span class="grow muted">{{.Why}}</span><span class="b" style="color: var(--bad)">{{pts .Points}}</span></a>{{end}}
+</div>
+{{end}}
+</div>
+</section>
+
+<section class="col-main">
+<h2 class="sec">Suspense<span class="legend"><span><span class="dot" style="background: var(--open)"></span>Open</span><span><span class="dot" style="background: var(--soon)"></span>Last 72 h</span><span><span class="dot" style="background: var(--bad)"></span>Overdue</span><span><span class="dot" style="border: 1px dashed var(--unk)"></span>Silent</span></span></h2>
+<div class="pane" style="padding: 8px 20px 16px">
+{{if not $d.Suspense}}<div class="empty">Nothing is due in the next four weeks.</div>{{end}}
+{{range $d.Suspense}}
+<div class="trow">
+<div class="who"><div class="b clip">{{.Asset}}</div><div class="small faint clip">{{.What}}</div></div>
+<div class="track">
+<div class="now" style="left: {{.Now}}"></div>
+{{range .Segs}}<div class="s" style="left: {{.Left}}; width: {{.Width}}; background: {{.Color}}; border: {{.Border}}"></div>{{end}}
+<span class="lab" style="left: {{.Label}}; color: {{.DueColor}}">{{.Due}}</span>
+</div>
+</div>
+{{end}}
+<div style="display: flex; margin-top: 8px"><div class="who"></div><div class="ticks">{{range $d.Ticks}}<span {{if .Minor}}class="minor"{{end}} style="left: {{.Left}}{{if .Now}}; color: var(--ink); font-weight: 600{{end}}">{{.Label}}</span>{{end}}</div></div>
+</div>
+</section>
+</div>
+
+<section>
+<h2 class="sec">Status board<span class="legend hide-s"><span class="k k-ok">OK</span><span class="k k-open">Open</span><span class="k k-soon">Due in 72 h</span><span class="k k-over">Overdue</span><span class="k k-unk">No answer</span></span></h2>
+<div class="pane" style="padding-bottom: 8px">
+{{range $d.Board}}
+<div style="display: flex; align-items: baseline; gap: 10px; padding: 18px 16px 4px"><span class="b" style="font-size: 17px">{{.Name}}</span><span class="small faint">Weight {{.Weight}}, {{.Summary}}</span></div>
+<table class="t board">
+<thead><tr><th scope="col" style="width: 24%">Asset</th>{{range $d.Columns}}<th scope="col" class="wide" style="width: 13%">{{.}}</th>{{end}}<th scope="col" class="narrow" style="width: 13%">State</th><th scope="col" class="wide" style="width: 13%">Reported</th><th scope="col" class="r" style="width: 11%">Credit</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td><a href="/assets/{{.Asset.ID}}" class="b" style="text-decoration: none">{{.Asset.Name}}</a><div class="small faint">{{if .ExcludedBy}}{{.ExcludedBy}}{{else}}{{.Asset.Label}}{{end}}</div></td>
+{{range .Cells}}<td class="wide"><span class="k {{.Class}}">{{.Text}}</span></td>{{end}}
+<td class="narrow"><span class="k {{.Worst.Class}}">{{.Worst.Text}}</span></td>
+<td class="wide" {{if .Silent}}style="color: var(--bad)"{{else}}class="wide muted"{{end}}>{{.Reported}}</td>
+<td class="r b" {{if .CreditBad}}style="color: var(--bad)"{{else}}class="r muted"{{end}}>{{.Credit}}</td>
+</tr>{{end}}
+</tbody>
+</table>
+{{end}}
+</div>
+</section>
+
+<div class="row">
+<section class="col-main">
+<h2 class="sec">Due next</h2>
+<div class="pane">
+{{if not $d.DueNext}}<div class="empty">Nothing open inside its window.</div>{{else}}
+<table class="t">
+<thead><tr><th scope="col" style="width: 18%">Due</th><th scope="col" style="width: 20%">Asset</th><th scope="col" style="width: 46%">Finding</th><th scope="col" class="wide" style="width: 16%">Window</th></tr></thead>
+<tbody>
+{{range $d.DueNext}}<tr><td><span class="k {{.Tag.Class}}">{{.Tag.Text}}</span></td><td><a class="b" style="text-decoration: none" href="/assets/{{.F.AssetID}}">{{.F.Asset}}</a></td><td>{{.F.Title}}{{if .F.Detail}} <span class="faint small wide">{{.F.Detail}}</span>{{end}}</td><td class="muted wide">{{.Win}}</td></tr>{{end}}
+</tbody>
+</table>{{end}}
+</div>
+</section>
+
+<section class="col-side" id="review" style="max-width: 520px">
+<h2 class="sec">Review<button class="btn info" type="button" aria-label="About review" title="Changes since each host's baseline. They never change posture.">i</button><span class="legend">{{len $d.Review}} new</span></h2>
+<div class="pane">
+{{if not $d.Review}}<div class="empty">Nothing new since each host's baseline.</div>{{end}}
+{{range $d.Review}}
+<div class="line">
+<div class="grow"><div>{{.Title}}</div><div class="small faint">{{.Asset}}, {{clock .Seen}}</div></div>
+<form method="post" action="/review/{{.ID}}/accept"><button class="btn" type="submit">Add to baseline</button></form>
+</div>
+{{end}}
+</div>
+</section>
+</div>
+{{end}}
+<div class="small faint" style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center">
+<span>{{$d.Conns}} connections{{if $d.Errors}}, <a href="/settings" style="color: var(--bad)">{{$d.Errors}} failing</a>{{end}}, last check {{ago $d.LastRun}}</span>
+<span class="grow"></span>
+<form method="post" action="/muster"><button class="btn" type="submit">Take muster now</button></form>
+<span>Muster {{.Version}}</span>
+</div>
+</main>
+{{end}}

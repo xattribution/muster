@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Muster</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{{if .Nav}}<header class="bar-top">
+<a class="brand" href="/">Muster</a>
+<nav class="seg" aria-label="Sections">
+<a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>Overview</a>
+<a href="/assets" {{if eq .Nav "assets"}}aria-current="page"{{end}}>Assets</a>
+<a href="/policy" {{if eq .Nav "policy"}}aria-current="page"{{end}}>Policy</a>
+<a href="/settings" {{if eq .Nav "settings"}}aria-current="page"{{end}}>Settings</a>
+</nav>
+</header>{{end}}
+{{if .Flash}}<div class="msg" role="status"><span class="dot" style="background: var(--ok)"></span>{{.Flash}}</div>{{end}}
+{{if .Err}}<div class="msg" role="alert"><span class="dot" style="background: var(--bad)"></span>{{.Err}}</div>{{end}}
+{{template "content" .}}
+</body>
+</html>

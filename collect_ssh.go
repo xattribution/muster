@@ -1,0 +1,256 @@
+package main
+
+// Linux hosts over SSH. Muster logs in as `muster` with its own key; on the host,
+// a forced command in authorized_keys runs `sudo -n /usr/local/sbin/muster-report`
+// whatever Muster asks for, so the key can do nothing else. The host key is pinned
+// on first contact.
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// Report is what scripts/muster-report prints.
+type Report struct {
+	V               int    `json:"v"`
+	Hostname        string `json:"hostname"`
+	OS              string `json:"os"`
+	KernelRunning   string `json:"kernel_running"`
+	KernelInstalled string `json:"kernel_installed"`
+	RebootRequired  bool   `json:"reboot_required"`
+	ListsMtime      int64  `json:"lists_mtime"`
+	Unattended      bool   `json:"unattended"`
+	UptimeS         int64  `json:"uptime_s"`
+	Packages        []struct {
+		Name     string `json:"name"`
+		From     string `json:"from"`
+		To       string `json:"to"`
+		Origin   string `json:"origin"`
+		Security bool   `json:"security"`
+	} `json:"packages"`
+	Listening []struct {
+		Proto string `json:"proto"`
+		Addr  string `json:"addr"`
+		Proc  string `json:"proc"`
+	} `json:"listening"`
+	Users []struct {
+		Name string `json:"name"`
+		UID  int    `json:"uid"`
+		Keys string `json:"keys"`
+	} `json:"users"`
+	Admins string `json:"admins"`
+}
+
+// HostFacts is what the asset page shows for a host.
+type HostFacts struct {
+	OS              string   `json:"os"`
+	KernelRunning   string   `json:"kernel_running"`
+	KernelInstalled string   `json:"kernel_installed"`
+	Uptime          int64    `json:"uptime"`
+	Unattended      bool     `json:"unattended"`
+	Pending         int      `json:"pending"`
+	Security        []string `json:"security"` // name from -> to
+}
+
+// sshSigner loads or creates Muster's own ed25519 key in the state folder.
+func sshSigner(stateDir string) (ssh.Signer, error) {
+	path := filepath.Join(stateDir, "ssh_ed25519")
+	if b, err := os.ReadFile(path); err == nil {
+		return ssh.ParsePrivateKey(b)
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	blk, err := ssh.MarshalPrivateKey(priv, "muster")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, pem.EncodeToMemory(blk), 0o600); err != nil {
+		return nil, err
+	}
+	return ssh.NewSignerFromKey(priv)
+}
+
+// hostInstall is the one-time setup shown for each SSH host, pasted into a shell
+// on the host: it adds the muster user, the report script, a sudo rule for that
+// script only, and Muster's key locked to it.
+func hostInstall(pub string) string {
+	opts := `command="sudo -n /usr/local/sbin/muster-report",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding`
+	return `sudo bash -s <<'MUSTER'
+set -e
+id muster >/dev/null 2>&1 || useradd --system --create-home --shell /bin/sh muster
+install -d -m 700 -o muster -g muster ~muster/.ssh
+echo '` + opts + ` ` + strings.TrimSpace(pub) + `' > ~muster/.ssh/authorized_keys
+chown muster:muster ~muster/.ssh/authorized_keys && chmod 600 ~muster/.ssh/authorized_keys
+curl -fsSL https://raw.githubusercontent.com/xattribution/muster/main/scripts/muster-report -o /usr/local/sbin/muster-report
+chmod 755 /usr/local/sbin/muster-report
+echo 'muster ALL=(root) NOPASSWD: /usr/local/sbin/muster-report' > /etc/sudoers.d/muster && chmod 440 /etc/sudoers.d/muster
+MUSTER`
+}
+
+func collectSSH(ctx context.Context, a *App, c *Conn) error {
+	signer, err := sshSigner(a.cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	user := c.User
+	if user == "" {
+		user = "muster"
+	}
+	port := c.Port
+	if port == 0 {
+		port = 22
+	}
+	cfg := &ssh.ClientConfig{
+		User:    user,
+		Auth:    []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		Timeout: 20 * time.Second,
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			fp := ssh.FingerprintSHA256(key)
+			if c.Pin == "" {
+				c.Pin = fp
+				return nil
+			}
+			if c.Pin != fp {
+				return fmt.Errorf("the host key changed (pinned %s, now %s); remove and add the host again if this is expected", c.Pin, fp)
+			}
+			return nil
+		},
+	}
+	var d net.Dialer
+	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(c.Host, strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	conn, chans, reqs, err := ssh.NewClientConn(raw, c.Host, cfg)
+	if err != nil {
+		raw.Close()
+		return err
+	}
+	client := ssh.NewClient(conn, chans, reqs)
+	defer client.Close()
+	sess, err := client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
+	var out, errb bytes.Buffer
+	sess.Stdout, sess.Stderr = &out, &errb
+	done := make(chan error, 1)
+	go func() { done <- sess.Run("muster-report") }()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("muster-report failed: %v %s", err, trunc(strings.TrimSpace(errb.String()), 200))
+		}
+	}
+	var r Report
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		return fmt.Errorf("the report is not valid JSON: %v", err)
+	}
+	return a.applyReport(c, r)
+}
+
+var portRe = regexp.MustCompile(`:(\d+)$`)
+
+// applyReport turns a host report into an asset, findings, drift and facts.
+func (a *App) applyReport(c *Conn, r Report) error {
+	if r.V != 1 {
+		return errors.New("unknown report version; update muster-report on the host")
+	}
+	kind := "linux"
+	if strings.Contains(r.KernelRunning, "-pve") {
+		kind = "proxmox"
+	}
+	asset, err := a.st.ensureAsset(c.Name, kind, r.OS, c.Tier, "")
+	if err != nil {
+		return err
+	}
+	a.st.markSeen(asset.ID)
+
+	var specs []Spec
+	facts := HostFacts{OS: r.OS, KernelRunning: r.KernelRunning, KernelInstalled: r.KernelInstalled, Uptime: r.UptimeS, Unattended: r.Unattended, Pending: len(r.Packages)}
+	other := 0
+	for _, p := range r.Packages {
+		if p.Security {
+			specs = append(specs, Spec{Key: "pkg:" + p.Name, Category: "packages", Severity: "high", Title: "Security update: " + p.Name, Detail: strings.TrimSpace(p.From + " → " + p.To)})
+			facts.Security = append(facts.Security, strings.TrimSpace(p.Name+" "+p.From+" → "+p.To))
+		} else {
+			other++
+		}
+	}
+	if other > 0 {
+		title := fmt.Sprintf("%d package updates", other)
+		if other == 1 {
+			title = "1 package update"
+		}
+		specs = append(specs, Spec{Key: "pkg:other", Category: "packages", Severity: "low", Title: title})
+	}
+	if r.RebootRequired {
+		sev, title := "hygiene", "Reboot pending"
+		if r.KernelInstalled != "" && r.KernelInstalled != r.KernelRunning {
+			sev, title = "high", "Reboot for kernel fix"
+		}
+		specs = append(specs, Spec{Key: "reboot", Category: "reboot", Severity: sev, Title: title, Detail: strings.TrimSpace(r.KernelRunning + " → " + r.KernelInstalled)})
+	}
+	if r.ListsMtime > 0 && now()-r.ListsMtime > 3*86400 {
+		specs = append(specs, Spec{Key: "pkg:lists", Category: "packages", Severity: "hygiene", Title: "Package lists not refreshed", Detail: "last refreshed " + time.Unix(r.ListsMtime, 0).Format("Mon 02 Jan"), Released: r.ListsMtime + 3*86400})
+	}
+	if err := a.st.Reconcile(asset, "ssh", specs); err != nil {
+		return err
+	}
+	a.st.saveFacts(asset.ID, "ssh", facts)
+
+	var drift []Drift
+	for _, l := range r.Listening {
+		m := portRe.FindStringSubmatch(l.Addr)
+		if m == nil {
+			continue
+		}
+		if strings.HasPrefix(l.Addr, "127.") || strings.HasPrefix(l.Addr, "[::1]") {
+			continue // loopback-only listeners can't be reached from outside
+		}
+		key := l.Proto + "/" + m[1]
+		title := "Listening on " + strings.ToUpper(l.Proto) + " " + m[1]
+		if l.Proc != "" {
+			title += " (" + l.Proc + ")"
+		}
+		drift = append(drift, Drift{"port", key, title})
+	}
+	for _, u := range r.Users {
+		drift = append(drift, Drift{"user", u.Name, "Account that can log in: " + u.Name})
+		for _, k := range strings.Split(u.Keys, ";") {
+			if k = strings.TrimSpace(k); k != "" {
+				fp, comment, _ := strings.Cut(k, "|")
+				drift = append(drift, Drift{"sshkey", u.Name + ":" + fp, fmt.Sprintf("SSH key for %s, %q", u.Name, comment)})
+			}
+		}
+	}
+	for _, ad := range strings.Split(r.Admins, ",") {
+		if ad = strings.TrimSpace(ad); ad != "" {
+			drift = append(drift, Drift{"admin", ad, ad + " has admin rights"})
+		}
+	}
+	sort.Slice(drift, func(i, j int) bool { return drift[i].Key < drift[j].Key })
+	a.st.ObserveDrift(asset, []string{"port", "user", "sshkey", "admin"}, drift)
+	return nil
+}
