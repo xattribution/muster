@@ -190,6 +190,9 @@ data class ConnectionView(
 @Serializable
 data class TetherInvite(val id: String, val invite: String)
 
+@Serializable
+data class AppRelease(val version: String = "", val code: Long = 0, val sha256: String = "", val size: Long = 0)
+
 class MusterApiException(val status: Int, message: String) : Exception(message)
 
 /** Muster's tool catalog, called through the end-to-end encrypted channel. */
@@ -213,6 +216,30 @@ class MusterApi(val channel: MusterChannel) {
     suspend fun me(): ServerInfo = get("/api/device/me", ServerInfo.serializer())
     suspend fun unpair() { send("/api/device/unpair", null, MapSerializer(String.serializer(), JsonElement.serializer())) }
     suspend fun tetherInvite(): TetherInvite = send("/api/device/tether", null, TetherInvite.serializer())
+
+    /** The phone app this Muster serves, or null when none is published there. */
+    suspend fun appLatest(): AppRelease? = try {
+        get("/api/app/latest", AppRelease.serializer())
+    } catch (e: MusterApiException) {
+        if (e.status == 404) null else throw e
+    }
+
+    /** Streams the published APK into [sink], calling [progress] with bytes so far. */
+    suspend fun downloadApp(sink: okio.Sink, progress: (Long) -> Unit = {}) = withContext(ioDispatcher) {
+        channel.call("GET", "/api/app/apk").use { r ->
+            if (!r.ok) throw MusterApiException(r.status, "Muster answered ${r.status}.")
+            val buf = okio.Buffer()
+            var total = 0L
+            while (true) {
+                val n = r.body.read(buf, 64 * 1024)
+                if (n == -1L) break
+                total += n
+                sink.write(buf, n)
+                progress(total)
+            }
+            sink.flush()
+        }
+    }
 
     private suspend fun <T> tool(name: String, ser: KSerializer<T>, args: JsonObject? = null): T =
         if (args == null) get("/api/v1/$name", ser) else send("/api/v1/$name", args, ser)

@@ -48,6 +48,17 @@
 </details>{{end}}{{end}}
 </section>
 
+{{if $d.Stack}}{{$s := $d.Stack}}
+<section>
+<h2 class="sec">Containers<span class="legend">{{if $s.Managed}}Portainer stack{{else}}Compose project Portainer sees{{end}} on {{if $s.Host}}{{$s.Host}}{{else}}{{$s.Endpoint}}{{end}}</span></h2>
+<div class="pane scroll">
+<table class="t" style="min-width: 640px">
+<thead><tr><th scope="col" style="width: 24%">Container</th><th scope="col" style="width: 30%">Image</th><th scope="col" style="width: 20%">State</th><th scope="col" style="width: 26%">Ports</th></tr></thead>
+<tbody>{{range $s.Containers}}<tr><td class="b">{{.Name}}</td><td class="id muted">{{.Image}}</td><td><span class="k {{if eq .State "running"}}k-ok{{else}}k-open{{end}}">{{.Status}}</span></td><td class="small muted">{{.Ports}}</td></tr>{{end}}</tbody>
+</table>
+</div>
+</section>
+{{end}}
 {{if $d.Host}}{{$h := $d.Host}}
 <section>
 <h2 class="sec">Host</h2>
@@ -172,10 +183,17 @@
 <form method="post" action="/assets/{{$a.ID}}" class="line">{{if $a.Hidden}}<input type="hidden" name="do" value="show"><span class="grow">Hidden, not counted</span><button class="btn" type="submit">Count again</button>{{else}}<input type="hidden" name="do" value="hide"><span class="grow">Stop counting this asset</span><button class="btn" type="submit">Hide</button>{{end}}</form>
 </div>
 </section>
-{{if $d.Children}}
 <section>
-<h2 class="sec">Runs here</h2>
-<div class="pane">{{range $d.Children}}<a class="line" href="/assets/{{.ID}}" style="text-decoration: none"><span class="grow b">{{.Name}}</span><span class="small faint">{{.Label}}</span></a>{{end}}</div>
+<h2 class="sec">If this goes down<span class="legend">{{len $d.Impact}} affected</span></h2>
+<div class="pane">
+{{if not $d.Impact}}<div class="empty">Nothing Muster knows of depends on it.</div>{{end}}
+{{range $d.Impact}}<a class="line" href="/assets/{{.ID}}" style="text-decoration: none; padding-left: {{add 16 (mul .Depth 20)}}px"><span class="grow"><span class="b">{{.Name}}</span> <span class="small faint">{{.Why}}{{if .Detail}}, {{.Detail}}{{end}}</span></span></a>{{end}}
+</div>
+</section>
+{{if $d.Needs}}
+<section>
+<h2 class="sec">Depends on</h2>
+<div class="pane">{{range $d.Needs}}<a class="line" href="/assets/{{.ID}}" style="text-decoration: none"><span class="grow"><span class="b">{{.Name}}</span> <span class="small faint">{{.Why}}{{if .Detail}}, {{.Detail}}{{end}}</span></span></a>{{end}}</div>
 </section>
 {{end}}
 <section>

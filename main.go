@@ -164,6 +164,17 @@ func main() {
 		}
 		b, _ := json.Marshal(out)
 		fmt.Println(string(b))
+	case "app":
+		if len(os.Args) < 6 || os.Args[2] != "publish" {
+			fmt.Fprintln(os.Stderr, "usage: muster app publish <signed apk> <version name> <version code>")
+			os.Exit(2)
+		}
+		r, err := publishApp(cfg, os.Args[3], os.Args[4], os.Args[5])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("published %s (%d), %d bytes; phones update on their next launch\n", r.Version, r.Code, r.Size)
 	case "join":
 		st, err := openStore(dbPath(cfg))
 		if err != nil {
@@ -196,7 +207,7 @@ func main() {
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | restore <file> | join [tier] | device add <name> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port] | call <tool> [json] | mcp | token create|list|revoke")
+		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | restore <file> | join [tier] | app publish <apk> <name> <code> | device add <name> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port] | call <tool> [json] | mcp | token create|list|revoke")
 		os.Exit(2)
 	}
 }

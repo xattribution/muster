@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
+import io.github.xattribution.muster.graph
 import io.github.xattribution.muster.ui.theme.MusterTheme
 
 class MainActivity : ComponentActivity() {
@@ -16,6 +17,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pairLink.value = linkOf(intent)
+        // a fresh launch checks Muster for a newer app (a rotation or fold doesn't)
+        if (savedInstanceState == null && graph.device.current != null) graph.updater.check()
         setContent {
             MusterTheme {
                 MusterUi(pairLink = pairLink.value, onLinkUsed = { pairLink.value = null })

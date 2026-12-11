@@ -63,9 +63,9 @@ swap_total=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo); swap_free=$(awk '/^Sw
 printf ',"load":[%s,%s,%s],"cpus":%s,"mem_kb":[%s,%s],"swap_kb":[%s,%s]' "$l1" "$l5" "$l15" "$(nproc)" "${mem_total:-0}" "${mem_avail:-0}" "${swap_total:-0}" "${swap_free:-0}"
 printf ',"disks":['
 first=1
-df -PkT -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null | awk 'NR>1 {print $2, $3, $4, $7}' | while read -r fs size used mnt; do
+df -PkT -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null | awk 'NR>1 {print $1, $2, $3, $4, $7}' | while read -r src fs size used mnt; do
   case "$mnt" in /boot/efi|/snap/*|/run/*|/var/lib/docker/*) continue ;; esac
-  sep; printf '{"mount":"%s","fs":"%s","size_kb":%s,"used_kb":%s}' "$(esc "$mnt")" "$(esc "$fs")" "$size" "$used"
+  sep; printf '{"mount":"%s","fs":"%s","source":"%s","size_kb":%s,"used_kb":%s}' "$(esc "$mnt")" "$(esc "$fs")" "$(esc "$src")" "$size" "$used"
 done
 printf ']'
 running=0; failed=""

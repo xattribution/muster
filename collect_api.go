@@ -146,9 +146,39 @@ func collectProxmox(ctx context.Context, a *App, c *Conn) error {
 			}
 		}
 	}
+	// shared storage on another system: VM disks there go down with it, backups
+	// there stop
+	var storage []struct {
+		Storage string `json:"storage"`
+		Type    string `json:"type"`
+		Server  string `json:"server"`
+		Content string `json:"content"`
+		Nodes   string `json:"nodes"`
+		Disable int    `json:"disable"`
+	}
+	_ = pveGet(ctx, hc, c, "/storage", &storage) // needs Datastore.Audit; without it there are just no storage links
+	nodeEdges := map[string][]Edge{}
+	for _, st := range storage {
+		on, ok := a.st.assetAt(st.Server)
+		if st.Server == "" || st.Disable == 1 || !ok {
+			continue
+		}
+		why := "backs up to"
+		if strings.Contains(st.Content, "images") || strings.Contains(st.Content, "rootdir") {
+			why = "stores data on"
+		} else if !strings.Contains(st.Content, "backup") {
+			continue
+		}
+		for _, n := range nodes {
+			if st.Nodes == "" || strings.Contains(","+st.Nodes+",", ","+n.Node+",") {
+				nodeEdges[n.Node] = append(nodeEdges[n.Node], Edge{On: on, Why: why, Detail: st.Type + " storage " + st.Storage})
+			}
+		}
+	}
 	p := a.st.policy()
 	target := int64(p.BackupDays) * 86400
 	for _, n := range nodes {
+		a.st.setEdges(n.Node, "proxmox", nodeEdges[n.Node])
 		node, err := a.st.ensureAsset(n.Node, "proxmox", "Proxmox VE node", firstNonEmpty(c.Tier, TierCore), "")
 		if err != nil {
 			return err

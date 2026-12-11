@@ -366,6 +366,18 @@ func init() {
 				}
 				return out, nil
 			}},
+		{Name: "impact", Description: "What goes down or is affected if this asset goes down or reboots, as a tree: what runs on it (VMs, apps, stacks), what stores data on it (NFS or SMB mounts, Proxmox storage), what it manages (Portainer stacks), and links set by hand. Each entry says how it hangs off the one above it.",
+			Params: []Param{sp("asset", "asset name", true)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				as, err := a.assetNamed(in.str("asset"))
+				if err != nil {
+					return nil, err
+				}
+				list := a.st.impact(as.Name)
+				return map[string]any{"asset": as.Name, "affected": countImpact(list), "tree": list}, nil
+			}},
+		{Name: "list_dependencies", Description: "Every dependency link Muster knows besides parents: asset, what it depends on, why, detail and where the link came from (a collector, or owner for links set by hand).",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.st.edges(), nil }},
 		{Name: "wiki_status", Description: "The last Obsidian sync: host notes matched, active host notes with no asset, assets with no host note, status notes written.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
 				var w WikiSync
@@ -376,6 +388,24 @@ func init() {
 			}},
 
 		// ---- changes ----
+		{Name: "set_dependency", Write: true, Description: "Record by hand that one asset depends on another (for links Muster can't see, like a service that uses another's database), or remove that link.",
+			Params: []Param{sp("asset", "the asset that depends", true), sp("on", "the asset it depends on", true), sp("note", "what the dependency is, shown in the impact view", false), {"remove", "boolean", "true to remove the link", false}},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				as, err := a.assetNamed(in.str("asset"))
+				if err != nil {
+					return nil, err
+				}
+				on, err := a.assetNamed(in.str("on"))
+				if err != nil {
+					return nil, err
+				}
+				if rm, _ := in.boolean("remove"); rm {
+					_, _ = a.st.exec(`DELETE FROM deps WHERE asset=? AND on_asset=? AND source='owner'`, as.Name, on.Name)
+					return map[string]any{"removed": true}, nil
+				}
+				_, err = a.st.exec(`INSERT OR REPLACE INTO deps(asset, on_asset, why, detail, source) VALUES(?,?,?,?,?)`, as.Name, on.Name, "depends on", trunc(in.str("note"), 200), "owner")
+				return map[string]any{"asset": as.Name, "on": on.Name}, err
+			}},
 		{Name: "new_join_command", Write: true, Description: "Make a new one-line join command for adding Linux hosts (the old one stops working). It works on any number of hosts for 24 hours; run it on each host, and remove with the returned remove command.",
 			Params: []Param{sp("tier", tierDesc+" Default internal.", false)},
 			Run: func(_ context.Context, a *App, in Args) (any, error) {
@@ -385,8 +415,8 @@ func init() {
 				}
 				return a.joinInfo(j), nil
 			}},
-		{Name: "add_connection", Write: true, Description: "Add or replace a connection and run its first check. kind ssh needs host (run host_setup on the host first); proxmox needs url, token_id and secret; truenas needs url and secret; obsidian needs url, secret, folder (the wiki's hosts folder) and out (Muster's own folder). Certificates and SSH host keys are pinned on first contact.",
-			Params: []Param{sp("kind", "ssh, proxmox, truenas or obsidian", true), sp("name", "name in Muster; for ssh, the asset name", true), sp("tier", tierDesc, false),
+		{Name: "add_connection", Write: true, Description: "Add or replace a connection and run its first check. kind ssh needs host (run host_setup on the host first); proxmox needs url, token_id and secret; truenas needs url and secret; portainer needs url (e.g. https://192.168.5.10:31015) and secret (an API key; a read-only user's key is enough); obsidian needs url, secret, folder (the wiki's hosts folder) and out (Muster's own folder). Certificates and SSH host keys are pinned on first contact.",
+			Params: []Param{sp("kind", "ssh, proxmox, truenas, portainer or obsidian", true), sp("name", "name in Muster; for ssh, the asset name", true), sp("tier", tierDesc, false),
 				sp("host", "ssh: address", false), ip("port", "ssh: port, default 22", false), sp("user", "ssh: user, default muster", false),
 				sp("url", "API address, e.g. https://192.168.5.100:8006", false), sp("token_id", "proxmox: user@realm!tokenname", false), sp("secret", "API token secret or key", false),
 				sp("folder", "obsidian: hosts folder", false), sp("out", "obsidian: Muster's folder", false), sp("vault", "obsidian: vault name, for links", false)},

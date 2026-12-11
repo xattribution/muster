@@ -61,6 +61,7 @@ var funcs = template.FuncMap{
 	},
 	"kindLabel": func(k string) string { return connLabel[k] },
 	"add":       func(a, b int) int { return a + b },
+	"mul":       func(a, b int) int { return a * b },
 	"sub":       func(a, b int64) int64 { return a - b },
 	"span":      span,
 	"meterOf":   func(p float64) *Meter { return meter(p, fmt.Sprintf("%.0f%%", p)) },
@@ -143,6 +144,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /settings/conns", a.requireUser(a.connAdd))
 	mux.HandleFunc("POST /settings/tokens", a.requireUser(a.tokenAdd))
 	mux.HandleFunc("POST /settings/backup", a.requireUser(a.backupDownload))
+	mux.HandleFunc("GET /settings/app.apk", a.requireUser(a.serveAPK))
 	mux.HandleFunc("GET /join/{token}", a.joinScript)
 	mux.HandleFunc("POST /join/{token}", a.joinEnroll)
 	mux.HandleFunc("POST /settings/join", a.requireUser(a.joinNew))
@@ -597,6 +599,30 @@ type AssetView struct {
 	Wiki     *WikiFacts
 	WikiLink template.URL
 	Node     *NodeFacts
+	Stack    *StackFacts
+	Impact   []ImpactRow
+	Needs    []ImpactRow // what this asset depends on
+}
+
+// ImpactRow is one line of the impact tree, flattened for the template.
+type ImpactRow struct {
+	ID     int64
+	Name   string
+	Why    string
+	Detail string
+	Depth  int
+}
+
+func (a *App) impactRows(list []*Impact, depth int, out []ImpactRow) []ImpactRow {
+	for _, n := range list {
+		var id int64
+		if as, ok := a.st.assetByName(n.Asset); ok {
+			id = as.ID
+		}
+		out = append(out, ImpactRow{ID: id, Name: n.Asset, Why: n.Why, Detail: n.Detail, Depth: depth})
+		out = a.impactRows(n.Children, depth+1, out)
+	}
+	return out
 }
 
 func (a *App) assetPage(w http.ResponseWriter, r *http.Request) {
@@ -648,9 +674,17 @@ func (a *App) assetPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.st.facts(id, "pvenode", &nf); ok {
 		v.Node = &nf
 	}
-	for _, c := range a.st.assets() {
-		if strings.EqualFold(c.Parent, as.Name) {
-			v.Children = append(v.Children, c)
+	var sf StackFacts
+	if _, ok := a.st.facts(id, "portainer", &sf); ok && as.Kind == "stack" {
+		v.Stack = &sf
+	}
+	v.Impact = a.impactRows(a.st.impact(as.Name), 0, nil)
+	if as.Parent != "" {
+		v.Needs = a.impactRows([]*Impact{{Asset: as.Parent, Why: "runs on"}}, 0, v.Needs)
+	}
+	for _, e := range a.st.edges() {
+		if strings.EqualFold(e.Asset, as.Name) {
+			v.Needs = a.impactRows([]*Impact{{Asset: e.On, Why: e.Why, Detail: e.Detail}}, 0, v.Needs)
 		}
 	}
 	a.render(w, r, "asset", "assets", v)
@@ -796,6 +830,8 @@ type SettingsView struct {
 	Conns       []Conn
 	PubKey      string
 	Install     string
+	App         AppRelease
+	HasApp      bool
 	Join        string
 	JoinTier    string
 	JoinExpires int64
@@ -818,6 +854,7 @@ func (a *App) renderSettingsWith(w http.ResponseWriter, r *http.Request, newToke
 		v.PubKey = strings.TrimSpace(string(sshAuthorizedKey(s))) + " muster"
 		v.Install = hostInstall(v.PubKey)
 	}
+	v.App, _, v.HasApp = latestApp(a.cfg)
 	if j, err := a.st.currentJoin(false, ""); err == nil {
 		v.Join, v.JoinTier, v.JoinExpires = a.joinCommand(r, j), j.Tier, j.Expires
 	}

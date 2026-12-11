@@ -77,6 +77,22 @@ class Tether(private val dir: File, private val name: () -> String, private val 
     /** Whether this phone is paired with bridge [id]. */
     suspend fun knows(id: String): Boolean = node()?.peers()?.any { it.id == id } == true
 
+    /**
+     * Where this phone stands with bridge [id]: not joined, joined (no traffic
+     * yet), or connected straight across or through a relay. tethersys connects
+     * on first use, so "joined" is normal while the phone is home and talks to
+     * Muster directly.
+     */
+    suspend fun state(id: String): TetherState {
+        val n = node() ?: return TetherState.UNAVAILABLE
+        if (n.peers().none { it.id == id }) return TetherState.NOT_JOINED
+        return when (runCatching { n.link(id) }.getOrNull() ?: _links.value[id]) {
+            FfiLink.DIRECT -> TetherState.DIRECT
+            FfiLink.RELAYED -> TetherState.RELAYED
+            else -> TetherState.JOINED
+        }
+    }
+
     /** Pairs with a bridge using a one-use [invite] from its Muster; returns the bridge id. */
     suspend fun join(invite: String): String? = node()?.let { n -> withTimeoutOrNull(JOIN_LIMIT) { n.join(invite) }?.id }
 
@@ -117,6 +133,8 @@ class Tether(private val dir: File, private val name: () -> String, private val 
         const val TAG = "MusterTether"
         private const val START_LIMIT = 20_000L
         private const val JOIN_LIMIT = 30_000L
-        private const val FORWARD_LIMIT = 10_000L
+        private const val FORWARD_LIMIT = 30_000L
     }
 }
+
+enum class TetherState { UNAVAILABLE, NOT_JOINED, JOINED, DIRECT, RELAYED }

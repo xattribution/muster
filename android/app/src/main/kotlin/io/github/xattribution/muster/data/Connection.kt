@@ -9,6 +9,7 @@ import io.github.xattribution.muster.BuildConfig
 import io.github.xattribution.muster.core.AccountDisabledException
 import io.github.xattribution.muster.core.MusterApi
 import io.github.xattribution.muster.core.MusterChannel
+import io.github.xattribution.muster.core.StaticRoutes
 import io.github.xattribution.muster.core.MusterTls
 import io.github.xattribution.muster.core.DeviceInfo
 import io.github.xattribution.muster.core.DeviceKeys
@@ -172,6 +173,26 @@ class Connection(context: Context, private val device: DeviceStore, private val 
                 enrolling.set(false)
             }
         }
+    }
+
+    /**
+     * Talks to Muster through the bridge only, joining first if needed, and
+     * returns how long the round trip took. This is what proves "Reach from
+     * anywhere" works while the phone is at home.
+     */
+    suspend fun testTether(): Long {
+        val t = tether ?: throw IllegalStateException("Not on this phone")
+        val id = bridge() ?: throw IllegalStateException("Reach from anywhere is off in Muster")
+        val p = device.current ?: throw NotPairedException("This phone isn't paired with Muster.")
+        if (!t.usable) throw IllegalStateException("Not on this phone")
+        if (!t.knows(id)) {
+            val inv = (api() ?: throw NotPairedException("This phone isn't paired with Muster.")).tetherInvite()
+            if (inv.id != id || t.join(inv.invite) == null) throw IllegalStateException("Couldn't join Muster's bridge")
+        }
+        val base = t.base(id) ?: throw IllegalStateException("Muster's bridge didn't answer within 30 seconds")
+        val start = System.currentTimeMillis()
+        MusterApi(MusterChannel(transport, StaticRoutes(listOf(base)), p.keys)).me()
+        return System.currentTimeMillis() - start
     }
 
     suspend fun pair(link: PairingLink, name: String): PairResult {

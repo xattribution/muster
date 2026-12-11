@@ -71,6 +71,7 @@ type Report struct {
 type Disk struct {
 	Mount  string `json:"mount"`
 	FS     string `json:"fs"`
+	Source string `json:"source,omitempty"` // the NFS or SMB server path for network mounts
 	SizeKB int64  `json:"size_kb"`
 	UsedKB int64  `json:"used_kb"`
 }
@@ -425,7 +426,24 @@ func (a *App) applyReport(c *Conn, r Report) error {
 		return pi < pj
 	})
 	a.st.saveFacts(asset.ID, "ssh", facts)
+	a.st.setEdges(asset.Name, "ssh", mountEdges(a.st, facts.Disks))
 	sort.Slice(drift, func(i, j int) bool { return drift[i].Key < drift[j].Key })
 	a.st.ObserveDrift(asset, []string{"port", "user", "sshkey", "admin"}, drift)
 	return nil
+}
+
+// mountEdges links a host to the systems it mounts NFS or SMB shares from.
+func mountEdges(st *Store, disks []Disk) []Edge {
+	var out []Edge
+	seen := map[string]bool{}
+	for _, d := range disks {
+		srv := mountServer(d.FS, d.Source)
+		on, ok := st.assetAt(srv)
+		if srv == "" || !ok || seen[strings.ToLower(on)] {
+			continue
+		}
+		seen[strings.ToLower(on)] = true
+		out = append(out, Edge{On: on, Why: "stores data on", Detail: d.Mount})
+	}
+	return out
 }

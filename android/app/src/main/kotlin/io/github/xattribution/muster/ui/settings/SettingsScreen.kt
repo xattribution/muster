@@ -39,6 +39,11 @@ import io.github.xattribution.muster.ui.rememberLoad
 import io.github.xattribution.muster.ui.theme.SheetShape
 import io.github.xattribution.muster.ui.theme.tokens
 import kotlinx.coroutines.launch
+import io.github.xattribution.muster.BuildConfig
+import io.github.xattribution.muster.data.TetherState
+import io.github.xattribution.muster.data.Updater
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,6 +53,19 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     val paired by g.device.state.collectAsState()
     val links by g.tether.links.collectAsState()
+    val update by g.updater.state.collectAsState()
+    var tetherState by remember { mutableStateOf<TetherState?>(null) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val bridgeId = paired?.info?.tether.orEmpty()
+    LaunchedEffect(bridgeId, links, testing) {
+        // tethersys has no "link changed" for the first connection on every
+        // version, so look again every few seconds while this screen is up
+        while (bridgeId.isNotEmpty()) {
+            tetherState = g.tether.state(bridgeId)
+            delay(4_000)
+        }
+    }
     var error by remember { mutableStateOf<String?>(null) }
     var unpairing by remember { mutableStateOf(false) }
     val load = rememberLoad("settings") { it.connections() }
@@ -83,13 +101,43 @@ fun SettingsScreen() {
                 p?.home?.let { SectionRow(first = false) { TwoLine("Home address", null); Mono(it) } }
                 val bridge = p?.info?.tether.orEmpty()
                 SectionRow(first = false) {
-                    TwoLine("Reach from anywhere", null)
+                    TwoLine("Reach from anywhere", testResult)
                     when {
-                        bridge.isEmpty() -> Tag("Off", Urgency.OPEN)
+                        bridge.isEmpty() -> Tag("Off in Muster", Urgency.OPEN)
                         !g.tether.usable -> Tag("Not on this phone", Urgency.OPEN)
-                        links[bridge] != null -> Tag("Ready", Urgency.OK)
-                        else -> Tag("Joining", Urgency.OPEN)
+                        else -> {
+                            when (tetherState) {
+                                TetherState.DIRECT -> Tag("Direct", Urgency.OK)
+                                TetherState.RELAYED -> Tag("Relayed", Urgency.OK)
+                                TetherState.JOINED -> Tag("Joined", Urgency.OK)
+                                TetherState.NOT_JOINED -> Tag("Not joined", Urgency.OPEN)
+                                else -> Tag("Starting", Urgency.OPEN)
+                            }
+                            Pill(if (testing) "Testing" else "Test") {
+                                if (!testing) scope.launch {
+                                    testing = true
+                                    testResult = try {
+                                        "Works through the bridge, ${conn.testTether()} ms"
+                                    } catch (e: Exception) {
+                                        if (e is kotlinx.coroutines.CancellationException) throw e
+                                        e.message ?: "Didn't work"
+                                    }
+                                    testing = false
+                                }
+                            }
+                        }
                     }
+                }
+                SectionRow(first = false) {
+                    TwoLine("App ${BuildConfig.VERSION_NAME}", when (val u = update) {
+                        Updater.State.Idle -> null
+                        Updater.State.Checking -> "Checking Muster"
+                        Updater.State.Current -> "Up to date"
+                        is Updater.State.Downloading -> "Downloading ${u.release.version}, ${(u.done * 100 / u.release.size.coerceAtLeast(1))}%"
+                        is Updater.State.Installing -> "Installing ${u.release.version}"
+                        is Updater.State.Failed -> u.message
+                    }, if (update is Updater.State.Failed) tokens.bad else null)
+                    Pill("Check") { g.updater.check() }
                 }
                 SectionRow(first = false, onClick = { unpairing = true }) {
                     Text("Remove this phone", color = tokens.bad, style = MaterialTheme.typography.bodyLarge)

@@ -657,6 +657,8 @@ func (a *App) deviceRoutes() http.Handler {
 	mux.HandleFunc("POST /api/device/update", a.apiDeviceUpdate)
 	mux.HandleFunc("POST /api/device/unpair", a.apiDeviceUnpair)
 	mux.HandleFunc("POST /api/device/tether", a.apiDeviceTether)
+	mux.HandleFunc("GET /api/app/latest", a.apiAppLatest)
+	mux.HandleFunc("GET /api/app/apk", a.serveAPK)
 	return mux
 }
 

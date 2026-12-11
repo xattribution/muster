@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- updates come from the paired Muster, not a store -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -41,5 +44,6 @@
                 <data android:scheme="muster" android:host="pair" />
             </intent-filter>
         </activity>
+        <receiver android:name=".data.InstallResult" android:exported="false" />
     </application>
 </manifest>

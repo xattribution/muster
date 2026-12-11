@@ -29,7 +29,7 @@
 <span class="small faint grow">Adds as {{index $d.Labels $d.JoinTier}}, works on any number of hosts until {{clock $d.JoinExpires}}</span>
 <form method="post" action="/settings/join" style="display: flex; gap: 8px"><select name="tier" aria-label="Tier for new hosts">{{range $d.Tiers}}<option value="{{.}}" {{if eq . $d.JoinTier}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select><button class="btn" type="submit">New command</button></form>
 </div>
-</div>{{else}}<div class="empty">Set the address phones and hosts use under Phones to get a one-line command.</div>{{end}}
+</div>{{else}}<div class="empty">Muster doesn't know its own address yet. Set MUSTER_LAN_URL in ~/muster/.env to get a one-line command.</div>{{end}}
 <details><summary class="small">Set it up by hand</summary>
 <div style="display: flex; flex-direction: column; gap: 16px; margin-top: 12px">
 <pre class="code" id="install">{{$d.Install}}</pre>
@@ -69,6 +69,16 @@
 <label class="field">Address<input name="url" required placeholder="https://192.168.5.10"></label>
 <label class="field">API key<input name="secret" type="password" required autocomplete="off"></label>
 <label class="field">Tier<select name="tier">{{range $d.Tiers}}<option value="{{.}}" {{if eq . "core"}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select></label>
+<button class="btn pri" type="submit" style="align-self: flex-start">Add and check</button>
+</form>
+</div>
+<div>
+<h2 class="sec">Add Portainer</h2>
+<form method="post" action="/settings/conns" class="pane pad" style="display: flex; flex-direction: column; gap: 12px">
+<input type="hidden" name="kind" value="portainer">
+<label class="field">Name<input name="name" required placeholder="portainer"></label>
+<label class="field">Address<input name="url" required placeholder="https://192.168.5.10:31015"></label>
+<label class="field">API key<input name="secret" type="password" required autocomplete="off"></label>
 <button class="btn pri" type="submit" style="align-self: flex-start">Add and check</button>
 </form>
 </div>
@@ -121,6 +131,7 @@
 </div>
 <div class="pane col-side" style="max-width: 520px">
 <form method="post" action="/settings/pair" class="line"><span class="grow">Pair a phone</span><button class="btn pri" type="submit">Show code</button></form>
+{{if $d.HasApp}}<div class="line"><span class="grow">Android app<br><span class="small faint">{{$d.App.Version}}, paired phones update to it on launch</span></span><a class="btn" href="/settings/app.apk">Download</a></div>{{end}}
 <form method="post" action="/settings/tether" class="line">
 <span class="grow">Reach from anywhere<br><span class="small faint">{{if $d.Tether.Running}}{{if $d.Tether.Online}}Online{{else}}Starting{{end}}, {{$d.Tether.Devices}} {{if eq $d.Tether.Devices 1}}phone{{else}}phones{{end}}{{else if $d.Tether.On}}Starting{{else if not $d.Tether.Available}}Not available in this build{{else}}Off{{end}}</span></span>
 {{if $d.Tether.On}}<input type="hidden" name="on" value="0"><button class="btn" type="submit">Turn off</button>{{else}}<input type="hidden" name="on" value="1"><button class="btn pri" type="submit" {{if not $d.Tether.Available}}disabled{{end}}>Turn on</button>{{end}}

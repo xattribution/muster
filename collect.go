@@ -40,9 +40,9 @@ type Conn struct {
 	LastErr string `json:"-"`
 }
 
-var connInterval = map[string]time.Duration{"ssh": 15 * time.Minute, "proxmox": 15 * time.Minute, "truenas": 30 * time.Minute, "obsidian": time.Hour}
+var connInterval = map[string]time.Duration{"ssh": 15 * time.Minute, "proxmox": 15 * time.Minute, "truenas": 30 * time.Minute, "obsidian": time.Hour, "portainer": 15 * time.Minute}
 
-var connLabel = map[string]string{"ssh": "Linux host over SSH", "proxmox": "Proxmox VE", "truenas": "TrueNAS", "obsidian": "Obsidian wiki"}
+var connLabel = map[string]string{"ssh": "Linux host over SSH", "proxmox": "Proxmox VE", "truenas": "TrueNAS", "obsidian": "Obsidian wiki", "portainer": "Portainer"}
 
 func (s *Store) conns() []Conn {
 	rows, err := s.db.Query(`SELECT id, kind, name, sealed, last_run, last_ok, last_err FROM connections ORDER BY kind, name COLLATE NOCASE`)
@@ -108,7 +108,7 @@ func (c Conn) validate() error {
 		if c.URL == "" || c.TokenID == "" || c.Secret == "" {
 			return errors.New("enter the address, the token id and its secret")
 		}
-	case "truenas":
+	case "truenas", "portainer":
 		if c.URL == "" || c.Secret == "" {
 			return errors.New("enter the address and an API key")
 		}
@@ -132,7 +132,7 @@ func (c Conn) validate() error {
 
 type collector func(ctx context.Context, a *App, c *Conn) error
 
-var collectors = map[string]collector{"ssh": collectSSH, "proxmox": collectProxmox, "truenas": collectTrueNAS, "obsidian": collectObsidian}
+var collectors = map[string]collector{"ssh": collectSSH, "proxmox": collectProxmox, "truenas": collectTrueNAS, "obsidian": collectObsidian, "portainer": collectPortainer}
 
 // runConn runs one connection now and records the outcome. A pin learned on first
 // contact is saved back into the connection.
