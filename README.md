@@ -47,11 +47,13 @@ Planned: built into Muster and set up in the app.
 
 ## 3. Android app
 
-1. Download the latest `muster-*.apk` on your phone and open it to install.
+1. On your phone, open Muster on the web, go to **Settings → Phones** and tap **Download** next to Android app. Open the file to install.
 2. In Muster on the web, open **Settings → Phones → Show code**.
 3. In the app, tap **Scan the code** and then **Pair**.
 
-To reach Muster away from home without opening a port, turn on **Reach from anywhere** under Settings → Phones.
+To reach Muster away from home without opening a port, turn on **Reach from anywhere** under Settings → Phones. The app's Settings shows how it reaches the bridge, and **Test** sends a request through the bridge alone.
+
+The app updates itself from Muster: each launch checks for a newer build, and **Check** under App does it on demand. Android asks you to confirm the first update; after that, Android 12 and later install updates without asking. To publish a build, run `docker exec -i muster sh -c 'cat > /tmp/m.apk' < muster.apk` and then `docker exec muster muster app publish /tmp/m.apk <version> <code>`.
 
 ## 4. iPhone
 
