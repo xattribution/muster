@@ -447,6 +447,24 @@ func init() {
 				}
 				return nil, errors.New("no console for " + as.Name)
 			}},
+		{Name: "set_console_account", Write: true, Description: "Set the account the Console logs in as on a Linux host (the join command sets it to whoever ran it with sudo). The host must trust Muster's Console certificate authority for that account, which the join command sets up; leave account empty to turn the Console off for the host.",
+			Params: []Param{sp("asset", "the host's name", true), sp("account", "the login account, or empty", false)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				acct := in.str("account")
+				if acct != "" && !consoleAccount.MatchString(acct) {
+					return nil, errors.New("that isn't an account name")
+				}
+				for _, c := range a.st.conns() {
+					if c.Kind == "ssh" && strings.EqualFold(c.Name, in.str("asset")) {
+						c.ConsoleUser = acct
+						if _, err := a.st.saveConn(c); err != nil {
+							return nil, err
+						}
+						return map[string]any{"asset": c.Name, "account": acct}, nil
+					}
+				}
+				return nil, errors.New("no Linux host named " + in.str("asset"))
+			}},
 		{Name: "console_end", Write: true, Description: "End an open Console session by its id (from console_sessions).",
 			Params: []Param{sp("session", "session id", true)},
 			Run: func(_ context.Context, a *App, in Args) (any, error) {
