@@ -1,5 +1,7 @@
 package io.github.xattribution.muster.ui.home
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +47,7 @@ private data class Home(val posture: Posture, val findings: List<Finding>)
 
 @Composable
 fun HomeScreen(onAsset: (String) -> Unit) {
-    val load = rememberLoad("home") { api -> Home(api.posture(), api.findings()) }
+    val load = rememberLoad("home") { api -> coroutineScope { val p = async { api.posture() }; val f = async { api.findings() }; Home(p.await(), f.await()) } }
     val h = load.value
     Page("Overview", load.refreshing, load::refresh, error = load.error.takeIf { h == null }) {
         if (h == null) {

@@ -7,10 +7,14 @@ services:
     container_name: muster
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
-    ports:
-      - "${PORT:-39417}:39417"        # web UI and the phone channel; keep it on your LAN
+    # Host networking, so the bridge for Reach from anywhere sees the real network:
+    # phones on the LAN connect straight to it, and away from home it can open a
+    # direct path (UPnP, NAT-PMP or hole punching) instead of going through a relay.
+    network_mode: host
     environment:
       TZ: ${TZ:-UTC}
+      MUSTER_ADDR: ":${PORT:-39417}"          # web UI and the phone channel; keep it on your LAN
+      MUSTER_TETHER_PORT: ${MUSTER_TETHER_PORT:-39418}   # UDP, for Reach from anywhere
       MUSTER_LAN_URL: ${MUSTER_LAN_URL:-}   # how phones and new hosts reach Muster; install.sh fills it in
     volumes:
       - ./state:/state                # database, keys, certificate, collector key, Tailscale and bridge identities

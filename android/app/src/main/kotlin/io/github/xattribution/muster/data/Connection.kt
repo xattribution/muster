@@ -28,6 +28,9 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 
+/** A bridge test: the first request opens a session (TLS and the channel handshake), the rest reuse it. */
+data class TetherTest(val firstMs: Long, val requestMs: Long)
+
 /** How the app is reaching Muster right now. */
 sealed interface Link {
     data object Unknown : Link
@@ -180,7 +183,7 @@ class Connection(context: Context, private val device: DeviceStore, private val 
      * returns how long the round trip took. This is what proves "Reach from
      * anywhere" works while the phone is at home.
      */
-    suspend fun testTether(): Long {
+    suspend fun testTether(): TetherTest {
         val t = tether ?: throw IllegalStateException("Not on this phone")
         val id = bridge() ?: throw IllegalStateException("Reach from anywhere is off in Muster")
         val p = device.current ?: throw NotPairedException("This phone isn't paired with Muster.")
@@ -190,9 +193,17 @@ class Connection(context: Context, private val device: DeviceStore, private val 
             if (inv.id != id || t.join(inv.invite) == null) throw IllegalStateException("Couldn't join Muster's bridge")
         }
         val base = t.base(id) ?: throw IllegalStateException("Muster's bridge didn't answer within 30 seconds")
-        val start = System.currentTimeMillis()
-        MusterApi(MusterChannel(transport, StaticRoutes(listOf(base)), p.keys)).me()
-        return System.currentTimeMillis() - start
+        val api = MusterApi(MusterChannel(transport, StaticRoutes(listOf(base)), p.keys))
+        var start = System.currentTimeMillis()
+        api.me()
+        val first = System.currentTimeMillis() - start
+        // what each request costs once a session is open, which is what using the app feels like
+        val after = (1..5).map {
+            start = System.currentTimeMillis()
+            api.me()
+            System.currentTimeMillis() - start
+        }.sorted()
+        return TetherTest(first, after[after.size / 2])
     }
 
     suspend fun pair(link: PairingLink, name: String): PairResult {

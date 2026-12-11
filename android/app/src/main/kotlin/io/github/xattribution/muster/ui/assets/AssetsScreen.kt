@@ -1,5 +1,7 @@
 package io.github.xattribution.muster.ui.assets
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
@@ -50,7 +52,7 @@ fun AssetsScreen(open: String?, onOpened: () -> Unit) {
             onOpened()
         }
     }
-    val load = rememberLoad("assets") { api -> api.posture().assets to api.assets() }
+    val load = rememberLoad("assets") { api -> coroutineScope { val p = async { api.posture() }; val a = async { api.assets() }; p.await().assets to a.await() } }
     NavigableListDetailPaneScaffold(
         navigator = navigator,
         listPane = {

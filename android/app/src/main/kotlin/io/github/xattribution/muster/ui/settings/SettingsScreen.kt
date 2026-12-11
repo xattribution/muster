@@ -117,7 +117,7 @@ fun SettingsScreen() {
                                 if (!testing) scope.launch {
                                     testing = true
                                     testResult = try {
-                                        "Works through the bridge, ${conn.testTether()} ms"
+                                        conn.testTether().let { "Works through the bridge: ${it.requestMs} ms a request, ${it.firstMs} ms to connect" }
                                     } catch (e: Exception) {
                                         if (e is kotlinx.coroutines.CancellationException) throw e
                                         e.message ?: "Didn't work"

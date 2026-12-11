@@ -98,4 +98,30 @@ func TestLiveTether(t *testing.T) {
 		t.Fatalf("posture through the bridge: %+v", r)
 	}
 	t.Log("posture through the bridge: ok")
+
+	// steady state: one connection kept open, as the app's OkHttp pool does
+	keep := tc.Transport.(*http.Transport).Clone()
+	keep.DisableKeepAlives = false
+	bench := func(label, base string) {
+		d.base, d.c = base, &http.Client{Timeout: 30 * time.Second, Transport: keep.Clone()}
+		var times []time.Duration
+		for i := 0; i < 15; i++ {
+			s := time.Now()
+			if r := d.do("GET", "/api/device/me", nil, nil); r.status != 200 {
+				t.Fatalf("%s request %d: %d", label, i, r.status)
+			}
+			times = append(times, time.Since(s))
+		}
+		t.Logf("%s: first %s, then %s", label, times[0].Round(time.Millisecond), fmtTimes(times[1:]))
+	}
+	bench("bridge", fmt.Sprintf("https://127.0.0.1:%d", fwd.Port))
+	bench("home address", base)
+}
+
+func fmtTimes(ts []time.Duration) string {
+	var parts []string
+	for _, x := range ts {
+		parts = append(parts, x.Round(time.Millisecond).String())
+	}
+	return strings.Join(parts, " ")
 }
