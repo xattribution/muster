@@ -136,6 +136,12 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /policy", a.requireUser(a.policyPost))
 	mux.HandleFunc("GET /settings", a.requireUser(a.settingsPage))
 	mux.HandleFunc("POST /settings/conns", a.requireUser(a.connAdd))
+	mux.HandleFunc("POST /settings/tokens", a.requireUser(a.tokenAdd))
+	mux.HandleFunc("POST /settings/tokens/{id}/revoke", a.requireUser(a.tokenRevoke))
+	mux.HandleFunc("GET /api/v1", a.apiIndex)
+	mux.HandleFunc("GET /api/v1/{tool}", a.apiTool)
+	mux.HandleFunc("POST /api/v1/{tool}", a.apiTool)
+	mux.HandleFunc("/mcp", a.mcpHTTP)
 	mux.HandleFunc("POST /settings/conns/{id}/run", a.requireUser(a.connRun))
 	mux.HandleFunc("POST /settings/conns/{id}/delete", a.requireUser(a.connDelete))
 	mux.HandleFunc("POST /muster", a.requireUser(func(w http.ResponseWriter, r *http.Request) {
@@ -763,17 +769,24 @@ func (a *App) policyPost(w http.ResponseWriter, r *http.Request) {
 // ---- settings ----
 
 type SettingsView struct {
-	Wiki    WikiSync
-	HasWiki bool
-	Conns   []Conn
-	PubKey  string
-	Install string
-	Tiers   []string
-	Labels  map[string]string
+	Tokens   []APIToken
+	NewToken string
+	Host     string
+	Wiki     WikiSync
+	HasWiki  bool
+	Conns    []Conn
+	PubKey   string
+	Install  string
+	Tiers    []string
+	Labels   map[string]string
 }
 
 func (a *App) settingsPage(w http.ResponseWriter, r *http.Request) {
-	v := SettingsView{Conns: a.st.conns(), Tiers: tiers, Labels: tierLabel}
+	a.renderSettings(w, r, "")
+}
+
+func (a *App) renderSettings(w http.ResponseWriter, r *http.Request, newToken string) {
+	v := SettingsView{Conns: a.st.conns(), Tiers: tiers, Labels: tierLabel, Tokens: a.st.tokens(), NewToken: newToken, Host: r.Host}
 	v.HasWiki = a.st.getJSON("wiki_sync", &v.Wiki)
 	if s, err := sshSigner(a.cfg.StateDir); err == nil {
 		v.PubKey = strings.TrimSpace(string(sshAuthorizedKey(s))) + " muster"
@@ -897,6 +910,10 @@ type GlanceServed struct {
 }
 
 func (a *App) glancePage(w http.ResponseWriter, r *http.Request) {
+	a.render(w, r, "glance", "glance", a.glance())
+}
+
+func (a *App) glance() GlanceView {
 	t := now()
 	p := a.st.posture(t)
 	var v GlanceView
@@ -978,7 +995,7 @@ func (a *App) glancePage(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Rows = append(v.Rows, row)
 	}
-	a.render(w, r, "glance", "glance", v)
+	return v
 }
 
 func gib(bytes int64) string {
@@ -991,4 +1008,20 @@ func gib(bytes int64) string {
 	default:
 		return fmt.Sprintf("%.1f GiB", g)
 	}
+}
+
+func (a *App) tokenAdd(w http.ResponseWriter, r *http.Request) {
+	tok, err := a.st.createToken(r.FormValue("name"), r.FormValue("access"))
+	if err != nil {
+		back(w, r, "/settings#tokens", "err", err.Error())
+		return
+	}
+	// shown once, on this response only
+	a.renderSettings(w, r, tok)
+}
+
+func (a *App) tokenRevoke(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	a.st.revokeToken(id)
+	back(w, r, "/settings#tokens", "ok", "Token revoked.")
 }

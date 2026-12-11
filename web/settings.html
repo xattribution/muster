@@ -95,6 +95,23 @@
 </div>
 </section>
 
+<section id="tokens">
+<h2 class="sec">Agents and API<button class="btn info" type="button" aria-label="About agent access" title="MCP: https://{{$d.Host}}/mcp. REST: https://{{$d.Host}}/api/v1. Send Authorization: Bearer with a token. Read tokens see everything but change nothing; full tokens can add connections, set tiers, maintenance and accept risk. On the Docker host, docker exec -i muster muster mcp gives full access over stdio with no token.">i</button></h2>
+<div class="row">
+<div class="pane col-main">
+{{if $d.NewToken}}<div class="line" style="flex-wrap: wrap; gap: 8px"><span class="grow b">New token, shown once</span><button class="btn" type="button" data-copy="newtok">Copy</button><pre class="code" id="newtok" style="width: 100%">{{$d.NewToken}}</pre></div>{{end}}
+{{if not $d.Tokens}}<div class="empty">No tokens yet.</div>{{end}}
+{{range $d.Tokens}}<div class="line"><span class="grow"><span class="b">{{.Name}}</span> <span class="small faint">{{if eq .Access "full"}}Full access{{else}}Read only{{end}}, {{if .LastUsed}}used {{ago .LastUsed}}{{else}}never used{{end}}</span></span>
+<form method="post" action="/settings/tokens/{{.ID}}/revoke"><button class="btn" type="submit" style="color: var(--bad)">Revoke</button></form></div>{{end}}
+</div>
+<form method="post" action="/settings/tokens" class="pane pad col-side" style="max-width: 520px; display: flex; flex-direction: column; gap: 12px">
+<label class="field">Name<input name="name" required maxlength="60" placeholder="Claude"></label>
+<label class="field">Access<select name="access"><option value="read">Read only</option><option value="full">Full access</option></select></label>
+<button class="btn pri" type="submit" style="align-self: flex-start">Create token</button>
+</form>
+</div>
+</section>
+
 <section>
 <h2 class="sec">Account</h2>
 <div class="pane"><div class="line"><span class="grow">Signed in</span><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form></div></div>

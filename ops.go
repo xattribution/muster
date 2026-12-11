@@ -1,0 +1,538 @@
+package main
+
+// The tool catalog. Every operation an agent or script can run is defined here
+// once, and served three ways: the REST API (/api/v1/<tool>), the MCP server
+// (/mcp over HTTP, `muster mcp` over stdio) and the CLI (`muster call <tool>`).
+// A tool that changes anything is marked Write and needs a full-access token.
+// No tool returns a secret.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+type Tool struct {
+	Name        string
+	Description string
+	Write       bool
+	Params      []Param
+	Run         func(ctx context.Context, a *App, in Args) (any, error)
+}
+
+type Param struct {
+	Name, Type, Description string // Type: string, integer, boolean
+	Required                bool
+}
+
+type Args map[string]any
+
+func (in Args) str(k string) string {
+	switch v := in[k].(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case float64:
+		return fmt.Sprint(v)
+	case nil:
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(in[k]))
+}
+
+func (in Args) int(k string) int {
+	switch v := in[k].(type) {
+	case float64:
+		return int(v)
+	case string:
+		var n int
+		fmt.Sscan(v, &n)
+		return n
+	}
+	return 0
+}
+
+func (in Args) boolean(k string) (bool, bool) {
+	switch v := in[k].(type) {
+	case bool:
+		return v, true
+	case string:
+		return v == "true" || v == "1", v != ""
+	}
+	return false, false
+}
+
+// errInput is a caller mistake; the API answers it with 400 and MCP with a tool error.
+type errInput struct{ msg string }
+
+func (e errInput) Error() string { return e.msg }
+
+func bad(format string, a ...any) error { return errInput{fmt.Sprintf(format, a...)} }
+
+func (a *App) assetNamed(name string) (Asset, error) {
+	if name == "" {
+		return Asset{}, bad("asset is required")
+	}
+	as, ok := a.st.assetByName(name)
+	if !ok {
+		return Asset{}, bad("no asset named %q", name)
+	}
+	return as, nil
+}
+
+func (a *App) connNamed(name string) (Conn, error) {
+	for _, c := range a.st.conns() {
+		if strings.EqualFold(c.Name, name) {
+			return c, nil
+		}
+	}
+	return Conn{}, bad("no connection named %q", name)
+}
+
+// ---- views returned by tools: plain JSON, times as RFC 3339 ----
+
+func ts(t int64) string {
+	if t == 0 {
+		return ""
+	}
+	return time.Unix(t, 0).Format(time.RFC3339)
+}
+
+type assetOut struct {
+	Name        string  `json:"name"`
+	Kind        string  `json:"kind"`
+	Label       string  `json:"label,omitempty"`
+	Tier        string  `json:"tier"`
+	Parent      string  `json:"parent,omitempty"`
+	LastSeen    string  `json:"last_seen,omitempty"`
+	State       string  `json:"state,omitempty"`
+	Credit      float64 `json:"credit"`
+	Why         string  `json:"why,omitempty"`
+	Points      float64 `json:"points_lost,omitempty"`
+	Maintenance string  `json:"maintenance_until,omitempty"`
+	Counted     bool    `json:"counted"`
+}
+
+func asOut(as Asset) assetOut {
+	o := assetOut{Name: as.Name, Kind: as.Kind, Label: as.Label, Tier: as.Tier, Parent: as.Parent, LastSeen: ts(as.LastSeen), Counted: !as.Hidden}
+	if as.inMaintenance(now()) {
+		o.Maintenance = ts(as.MaintUntil)
+	}
+	return o
+}
+
+type findingOut struct {
+	ID       int64  `json:"id"`
+	Asset    string `json:"asset"`
+	Key      string `json:"key"`
+	Category string `json:"category"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail,omitempty"`
+	Released string `json:"fix_released,omitempty"`
+	Opened   string `json:"opened"`
+	Due      string `json:"due,omitempty"`
+	Overdue  bool   `json:"overdue"`
+	Closed   string `json:"closed,omitempty"`
+	Accepted string `json:"risk_accepted_until,omitempty"`
+	Reason   string `json:"risk_reason,omitempty"`
+}
+
+func fOut(f Finding, t int64) findingOut {
+	o := findingOut{ID: f.ID, Asset: f.Asset, Key: f.Key, Category: f.Category, Severity: f.Severity, Title: f.Title, Detail: f.Detail,
+		Released: ts(f.Released), Opened: ts(f.Opened), Due: ts(f.Due), Overdue: f.Closed == 0 && !f.Excepted && f.Overdue(t), Closed: ts(f.Closed)}
+	if f.Excepted {
+		o.Accepted, o.Reason = ts(f.Until), f.Reason
+	}
+	return o
+}
+
+type connOut struct {
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Target  string `json:"target"`
+	Tier    string `json:"tier,omitempty"`
+	LastRun string `json:"last_run,omitempty"`
+	LastOK  string `json:"last_ok,omitempty"`
+	LastErr string `json:"last_error,omitempty"`
+	Pinned  bool   `json:"pinned"`
+}
+
+func cOut(c Conn) connOut {
+	target := c.URL
+	if c.Kind == "ssh" {
+		target = c.Host
+		if c.Port != 0 && c.Port != 22 {
+			target = fmt.Sprintf("%s:%d", c.Host, c.Port)
+		}
+	}
+	return connOut{Name: c.Name, Kind: c.Kind, Target: target, Tier: c.Tier, LastRun: ts(c.LastRun), LastOK: ts(c.LastOK), LastErr: c.LastErr, Pinned: c.Pin != ""}
+}
+
+// ---- the catalog ----
+
+var tools []Tool
+
+func toolByName(name string) (Tool, bool) {
+	for _, t := range tools {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
+
+// callTool checks required parameters and access, then runs the tool.
+func (a *App) callTool(ctx context.Context, name string, in Args, full bool) (any, error) {
+	t, ok := toolByName(name)
+	if !ok {
+		return nil, bad("no tool named %q", name)
+	}
+	if t.Write && !full {
+		return nil, errForbidden
+	}
+	if in == nil {
+		in = Args{}
+	}
+	for _, p := range t.Params {
+		if p.Required && in.str(p.Name) == "" {
+			return nil, bad("%s is required", p.Name)
+		}
+	}
+	return t.Run(ctx, a, in)
+}
+
+var errForbidden = errors.New("this token can only read; use a full-access token")
+
+func init() {
+	sp := func(name, desc string, req bool) Param { return Param{name, "string", desc, req} }
+	ip := func(name, desc string, req bool) Param { return Param{name, "integer", desc, req} }
+	tierDesc := "internet, core or internal"
+	tools = []Tool{
+		{Name: "posture", Description: "The posture number (weighted share of assets inside their fix windows), counts, every asset's credit and the reason it lost any, the next official muster and the last 30 days of musters.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				t := now()
+				p := a.st.posture(t)
+				out := map[string]any{"posture": round1(p.Value), "at": ts(t), "in_policy": p.In, "out_of_policy": p.Out, "not_answering": p.Silent, "in_maintenance": p.Maint,
+					"next_muster": ts(nextMuster(clock(), a.st.policy()).Unix())}
+				var list []assetOut
+				for _, ac := range p.Assets {
+					o := asOut(ac.Asset)
+					o.State, o.Credit, o.Why, o.Points = ac.State, ac.Credit, ac.Why, round1(ac.Points)
+					list = append(list, o)
+				}
+				out["assets"] = list
+				var hist []map[string]any
+				for _, m := range a.st.musters(30) {
+					hist = append(hist, map[string]any{"day": m.Day, "posture": round1(m.Value)})
+				}
+				out["musters"] = hist
+				return out, nil
+			}},
+		{Name: "list_assets", Description: "Every asset Muster knows, counted or hidden, with tier, kind, parent and when it last reported.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				var out []assetOut
+				for _, as := range a.st.assets() {
+					out = append(out, asOut(as))
+				}
+				return out, nil
+			}},
+		{Name: "get_asset", Description: "One asset in full: credit, open findings, closed history, and every fact Muster holds about it (host utilization, disks, containers, sessions, listeners, Proxmox guest or node data, TrueNAS data, the wiki's host note).",
+			Params: []Param{sp("asset", "asset name", true)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				as, err := a.assetNamed(in.str("asset"))
+				if err != nil {
+					return nil, err
+				}
+				t := now()
+				o := asOut(as)
+				for _, ac := range a.st.posture(t).Assets {
+					if ac.Asset.ID == as.ID {
+						o.State, o.Credit, o.Why, o.Points = ac.State, ac.Credit, ac.Why, round1(ac.Points)
+					}
+				}
+				out := map[string]any{"asset": o}
+				var open, closed []findingOut
+				for _, f := range a.st.findings(`f.asset_id=?`, as.ID) {
+					if f.Closed == 0 {
+						open = append(open, fOut(f, t))
+					} else if len(closed) < 20 {
+						closed = append(closed, fOut(f, t))
+					}
+				}
+				out["open_findings"], out["recently_closed"] = open, closed
+				facts := map[string]any{}
+				for _, src := range []string{"ssh", "proxmox", "pvenode", "truenas", "wiki"} {
+					var raw json.RawMessage
+					if at, ok := a.st.facts(as.ID, src, &raw); ok {
+						facts[src] = map[string]any{"at": ts(at), "data": raw}
+					}
+				}
+				out["facts"] = facts
+				return out, nil
+			}},
+		{Name: "list_findings", Description: "Findings, newest first. By default only open ones; set include_closed to see history. Filter by asset or severity.",
+			Params: []Param{sp("asset", "only this asset", false), sp("severity", "kev, critical, high, medium, low or hygiene", false), {"include_closed", "boolean", "include closed findings", false}},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				where, args := []string{"1=1"}, []any{}
+				if c, _ := in.boolean("include_closed"); !c {
+					where = append(where, "f.closed=0")
+				}
+				if n := in.str("asset"); n != "" {
+					as, err := a.assetNamed(n)
+					if err != nil {
+						return nil, err
+					}
+					where, args = append(where, "f.asset_id=?"), append(args, as.ID)
+				}
+				if s := in.str("severity"); s != "" {
+					where, args = append(where, "f.severity=?"), append(args, s)
+				}
+				t := now()
+				var out []findingOut
+				for _, f := range a.st.findings(strings.Join(where, " AND "), args...) {
+					out = append(out, fOut(f, t))
+				}
+				return out, nil
+			}},
+		{Name: "glance", Description: "Quick-glance state of every host: CPU, memory and fullest disk, containers, signed-in sessions, failed services, uptime, GPU, plus what each host serves on the network.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				v := a.glance()
+				var rows []map[string]any
+				for _, r := range v.Rows {
+					m := map[string]any{"asset": r.Asset.Name, "state": r.State, "sessions": r.Sessions, "failed_services": r.Failed, "listeners": r.Ports, "uptime": r.Uptime}
+					if r.CPU != nil {
+						m["cpu_pct"] = round1(r.CPU.Pct)
+					}
+					if r.Mem != nil {
+						m["memory_pct"], m["memory"] = round1(r.Mem.Pct), r.Mem.Text
+					}
+					if r.Disk != nil {
+						m["fullest_disk"], m["fullest_disk_pct"] = r.DiskName, round1(r.Disk.Pct)
+					}
+					if r.Containers != "" {
+						m["containers_running"] = r.Containers
+					}
+					if r.GPU != "" {
+						m["gpu"] = r.GPU
+					}
+					rows = append(rows, m)
+				}
+				var sessions []map[string]string
+				for _, s := range v.Sessions {
+					sessions = append(sessions, map[string]string{"asset": s.Asset, "user": s.S.User, "from": s.S.From, "since": s.S.Since})
+				}
+				var failed []map[string]string
+				for _, f := range v.Failed {
+					failed = append(failed, map[string]string{"asset": f.Asset, "unit": f.Unit})
+				}
+				served := map[string][]string{}
+				for _, s := range v.Served {
+					served[s.Asset] = s.Ports
+				}
+				return map[string]any{"hosts": rows, "sessions": sessions, "failed_services": failed, "served": served}, nil
+			}},
+		{Name: "list_review", Description: "The review queue: changes since each host's baseline (new listening ports, users, admins, SSH keys) and disagreements with the wiki. Review never affects the posture.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				var out []map[string]any
+				for _, r := range a.st.reviewItems() {
+					out = append(out, map[string]any{"id": r.ID, "asset": r.Asset, "kind": r.Kind, "key": r.Key, "title": r.Title, "seen": ts(r.Seen)})
+				}
+				return out, nil
+			}},
+		{Name: "get_policy", Description: "Fix windows in days by severity and tier, tier weights, how long silence is allowed, the muster time and the longest risk acceptance.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.st.policy(), nil }},
+		{Name: "list_connections", Description: "The systems Muster collects from (Linux hosts over SSH, Proxmox, TrueNAS, the Obsidian wiki), with the last run and any error. Secrets are never returned.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				var out []connOut
+				for _, c := range a.st.conns() {
+					out = append(out, cOut(c))
+				}
+				return out, nil
+			}},
+		{Name: "host_setup", Description: "The one-time setup to run as root on a Linux host before adding it: it creates a muster user whose key can only run the read-only report. Returns the shell text and Muster's public key.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				signer, err := sshSigner(a.cfg.StateDir)
+				if err != nil {
+					return nil, err
+				}
+				pub := string(sshAuthorizedKey(signer))
+				return map[string]string{"public_key": strings.TrimSpace(pub), "setup": hostInstall(pub)}, nil
+			}},
+		{Name: "wiki_status", Description: "The last Obsidian sync: host notes matched, active host notes with no asset, assets with no host note, status notes written.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				var w WikiSync
+				if !a.st.getJSON("wiki_sync", &w) {
+					return map[string]any{"connected": false}, nil
+				}
+				return map[string]any{"connected": true, "at": ts(w.At), "matched": w.Matched, "wiki_only": w.WikiOnly, "undocumented": w.Undocumented, "written": w.Written}, nil
+			}},
+
+		// ---- changes ----
+		{Name: "add_connection", Write: true, Description: "Add or replace a connection and run its first check. kind ssh needs host (run host_setup on the host first); proxmox needs url, token_id and secret; truenas needs url and secret; obsidian needs url, secret, folder (the wiki's hosts folder) and out (Muster's own folder). Certificates and SSH host keys are pinned on first contact.",
+			Params: []Param{sp("kind", "ssh, proxmox, truenas or obsidian", true), sp("name", "name in Muster; for ssh, the asset name", true), sp("tier", tierDesc, false),
+				sp("host", "ssh: address", false), ip("port", "ssh: port, default 22", false), sp("user", "ssh: user, default muster", false),
+				sp("url", "API address, e.g. https://192.168.5.100:8006", false), sp("token_id", "proxmox: user@realm!tokenname", false), sp("secret", "API token secret or key", false),
+				sp("folder", "obsidian: hosts folder", false), sp("out", "obsidian: Muster's folder", false), sp("vault", "obsidian: vault name, for links", false)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				c := Conn{Kind: in.str("kind"), Name: in.str("name"), Tier: in.str("tier"), Host: in.str("host"), Port: in.int("port"), User: in.str("user"),
+					URL: in.str("url"), TokenID: in.str("token_id"), Secret: in.str("secret"), Folder: in.str("folder"), Out: in.str("out"), Vault: in.str("vault")}
+				if c.Tier != "" && tierLabel[c.Tier] == "" {
+					return nil, bad("tier must be %s", tierDesc)
+				}
+				if err := c.validate(); err != nil {
+					return nil, bad("%s", err.Error())
+				}
+				if old, err := a.connNamed(c.Name); err == nil {
+					if old.Kind != c.Kind {
+						return nil, bad("a %s connection is already named %q", old.Kind, c.Name)
+					}
+					c.ID = old.ID
+					if c.Secret == "" {
+						c.Secret = old.Secret
+					}
+					if c.Host == old.Host && c.URL == old.URL {
+						c.Pin = old.Pin
+					}
+				}
+				id, err := a.st.saveConn(c)
+				if err != nil {
+					return nil, err
+				}
+				c.ID = id
+				cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				defer cancel()
+				runErr := a.runConn(cctx, c)
+				c, _ = a.st.conn(id)
+				out := map[string]any{"connection": cOut(c), "checked": runErr == nil}
+				if runErr != nil {
+					out["error"] = runErr.Error()
+				}
+				return out, nil
+			}},
+		{Name: "run_connection", Write: true, Description: "Run one connection's check now.",
+			Params: []Param{sp("name", "connection name", true)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				c, err := a.connNamed(in.str("name"))
+				if err != nil {
+					return nil, err
+				}
+				if !a.running.TryLock(c.ID) {
+					return nil, bad("%s is already running", c.Name)
+				}
+				defer a.running.Unlock(c.ID)
+				runErr := a.runConn(ctx, c)
+				c, _ = a.st.conn(c.ID)
+				out := map[string]any{"connection": cOut(c), "checked": runErr == nil}
+				if runErr != nil {
+					out["error"] = runErr.Error()
+				}
+				return out, nil
+			}},
+		{Name: "delete_connection", Write: true, Description: "Remove a connection. Its assets and their history stay; hide an asset to stop counting it.",
+			Params: []Param{sp("name", "connection name", true)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				c, err := a.connNamed(in.str("name"))
+				if err != nil {
+					return nil, err
+				}
+				a.st.deleteConn(c.ID)
+				return map[string]string{"deleted": c.Name}, nil
+			}},
+		{Name: "set_tier", Write: true, Description: "Set an asset's tier, which sets its weight and fix windows. Due dates are recomputed from each fix's release.",
+			Params: []Param{sp("asset", "asset name", true), sp("tier", tierDesc, true)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				as, err := a.assetNamed(in.str("asset"))
+				if err != nil {
+					return nil, err
+				}
+				tier := in.str("tier")
+				if tierLabel[tier] == "" {
+					return nil, bad("tier must be %s", tierDesc)
+				}
+				_, _ = a.st.exec(`UPDATE assets SET tier=? WHERE id=?`, tier, as.ID)
+				a.st.redue()
+				return map[string]string{"asset": as.Name, "tier": tier}, nil
+			}},
+		{Name: "set_maintenance", Write: true, Description: "Put an asset in maintenance for 1 to 90 days, which leaves it out of the posture until then. Set days to 0 to end maintenance.",
+			Params: []Param{sp("asset", "asset name", true), ip("days", "1 to 90, or 0 to end", true), sp("note", "why", false)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				as, err := a.assetNamed(in.str("asset"))
+				if err != nil {
+					return nil, err
+				}
+				days := in.int("days")
+				if days == 0 {
+					_, _ = a.st.exec(`UPDATE assets SET maint_from=0, maint_until=0, maint_note='' WHERE id=?`, as.ID)
+					return map[string]string{"asset": as.Name, "maintenance": "ended"}, nil
+				}
+				if days < 1 || days > 90 {
+					return nil, bad("days must be 1 to 90, or 0")
+				}
+				until := now() + int64(days)*86400
+				_, _ = a.st.exec(`UPDATE assets SET maint_from=?, maint_until=?, maint_note=? WHERE id=?`, now(), until, trunc(in.str("note"), 200), as.ID)
+				return map[string]string{"asset": as.Name, "maintenance_until": ts(until)}, nil
+			}},
+		{Name: "set_counted", Write: true, Description: "Stop or start counting an asset in the posture (hide it, or show it again).",
+			Params: []Param{sp("asset", "asset name", true), {"counted", "boolean", "true to count it, false to hide it", true}},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				as, err := a.assetNamed(in.str("asset"))
+				if err != nil {
+					return nil, err
+				}
+				counted, _ := in.boolean("counted")
+				hidden := 1
+				if counted {
+					hidden = 0
+				}
+				_, _ = a.st.exec(`UPDATE assets SET hidden=? WHERE id=?`, hidden, as.ID)
+				return map[string]any{"asset": as.Name, "counted": counted}, nil
+			}},
+		{Name: "accept_risk", Write: true, Description: "Accept the risk of one open finding for a number of days (at most the policy's limit, 90 by default), with a reason. The finding stops costing credit until then.",
+			Params: []Param{ip("finding_id", "the finding's id", true), ip("days", "how long", true), sp("reason", "why it is acceptable", true)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				id, days := int64(in.int("finding_id")), in.int("days")
+				if days < 1 {
+					return nil, bad("days must be at least 1")
+				}
+				if err := a.st.acceptRisk(id, in.str("reason"), now()+int64(days)*86400); err != nil {
+					return nil, bad("%s", err.Error())
+				}
+				return map[string]any{"finding_id": id, "accepted_until": ts(now() + int64(days)*86400)}, nil
+			}},
+		{Name: "accept_review", Write: true, Description: "Accept a review item into the host's baseline so it stops being listed.",
+			Params: []Param{ip("id", "the review item's id", true)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				id := int64(in.int("id"))
+				var x int
+				if a.st.db.QueryRow(`SELECT 1 FROM review WHERE id=?`, id).Scan(&x) != nil {
+					return nil, bad("no review item %d", id)
+				}
+				return map[string]any{"accepted": id}, a.st.acceptReview(id)
+			}},
+		{Name: "take_muster", Write: true, Description: "Record today's muster now instead of waiting for the scheduled time. Returns the posture recorded.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				p := a.st.takeMuster(clock())
+				return map[string]any{"posture": round1(p.Value), "at": ts(p.At)}, nil
+			}},
+	}
+	sort.SliceStable(tools, func(i, j int) bool { return !tools[i].Write && tools[j].Write })
+}
+
+func round1(f float64) float64 { return float64(int64(f*10+0.5)) / 10 }
+
+// schema is the JSON Schema of a tool's input, for MCP and GET /api/v1.
+func (t Tool) schema() map[string]any {
+	props := map[string]any{}
+	req := []string{}
+	for _, p := range t.Params {
+		props[p.Name] = map[string]any{"type": p.Type, "description": p.Description}
+		if p.Required {
+			req = append(req, p.Name)
+		}
+	}
+	return map[string]any{"type": "object", "properties": props, "required": req, "additionalProperties": false}
+}

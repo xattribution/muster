@@ -2,7 +2,7 @@
 
 Muster is a single-pane management system for Jared's homelab: one posture number (the weighted share of assets inside their fix windows), the suspense of every finding, update history with rollback, backups and snapshots, and a fixed catalog of actions, on the web and in an Android app that keeps control off-network.
 
-**Status:** milestones 1 and 1b are built (see the milestone table in `docs/DESIGN.md` section 2). The screens live on the design canvas: https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1
+**Status:** milestones 1, 1b and 1c are built (see the milestone table in `docs/DESIGN.md` section 2). The screens live on the design canvas: https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd3dq5W1
 
 Go 1.26.9 (`GOTOOLCHAIN=go1.26.9` fetches it). Run `go vet ./... && go test ./...` before every push. To look at the UI with sample data: `SEED_DIR=/tmp/mstate go test -run TestSeedDemo .`, then `MUSTER_STATE=/tmp/mstate MUSTER_ADDR=127.0.0.1:39417 go run .` and sign in as `jared` / `correct horse battery`.
 
@@ -22,3 +22,4 @@ Go 1.26.9 (`GOTOOLCHAIN=go1.26.9` fetches it). Run `go vet ./... && go test ./..
 - Muster ships as one container. Tailscale is built in with tsnet and set up in the UI; never add a sidecar container.
 - Keep `install.sh` and `compose.yaml` working together: check with `bash -n install.sh`, `shellcheck install.sh` and `docker compose config`.
 - When behavior changes, update DESIGN.md or UI.md in the same commit.
+- Every operation is a tool in `ops.go`, which the web UI's actions should match and which serves the REST API, MCP and `muster call` (DESIGN.md section 5b). Add new operations there, never as a one-off endpoint. No tool may return a secret.

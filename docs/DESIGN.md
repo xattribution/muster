@@ -26,13 +26,14 @@ The design canvas has every screen: <https://claude.ai/artifact/J1ZjzqiQrF5w4Bcd
 |---|---|---|
 | 1 | Server, SQLite store, sign-in with the setup key, policy, findings and posture engine, daily muster, review queue, collectors for Linux over SSH, Proxmox VE (guests and backups) and TrueNAS (release, apps, replication), web UI (Overview, Assets, Asset, Policy, Settings), image and CI | Built |
 | 1b | Glance page and asset sections (utilization, sessions, containers, failed services, listeners), Proxmox node and guest utilization, TrueNAS pools, the Obsidian wiki connection (section 5a), `host-setup` and `add-host` commands | Built |
+| 1c | Agent access: one tool catalog (`ops.go`) served as a REST API, an MCP server over HTTP and stdio, and `muster call`; API tokens (read or full) in Settings and `muster token` (section 5b) | Built |
 | 2 | Action catalog with safety nets and health checks, Changes page with rollback, Backups page with snapshot and backup actions | Next |
 | 3 | Tailscale built in (tsnet), UniFi, Home Assistant, NPM, Cloudflare and Tailscale collectors, exposure-based tiers, OSV and Debian/Ubuntu tracker matching, KEV, Trivy image scans | Planned |
 | 4 | Burrow's device channel and the tethersys bridge, the Android app | Planned |
 
 **Severity in milestone 1.** Until flaw matching lands (milestone 3), severities come from the update itself: a package from a `-security` origin is high, other package updates are low, a reboot for a newer kernel is high, any other pending reboot is hygiene, a TrueNAS release or app update is medium, and a backup or replication past its target is hygiene. A backup finding opens when the backup passes its target and goes overdue after the hygiene window.
 
-**Code map.** `main.go` (config, commands, `host-setup`, `add-host`), `store.go` (schema, sealing), `policy.go`, `engine.go` (findings, posture, muster, review), `collect.go` (connections, scheduler, pinned HTTPS), `collect_ssh.go` and `scripts/muster-report`, `collect_api.go` (Proxmox, TrueNAS), `collect_obsidian.go` (the wiki), `auth.go`, `web.go` with `web/*.html`, `web/static/app.css` and `web/static/app.js`, `tls.go` (copied from Burrow). Tests: `engine_test.go` (including the simulated week), `collect_test.go` (fake SSH, Proxmox and TrueNAS servers, pinning), `obsidian_test.go` (fake Local REST API), `web_test.go` (setup, sign-in, cross-site posts, policy). `demo_test.go` seeds sample data for looking at the UI.
+**Code map.** `main.go` (config, commands, `host-setup`, `add-host`), `store.go` (schema, sealing), `policy.go`, `engine.go` (findings, posture, muster, review), `collect.go` (connections, scheduler, pinned HTTPS), `collect_ssh.go` and `scripts/muster-report`, `collect_api.go` (Proxmox, TrueNAS), `collect_obsidian.go` (the wiki), `ops.go` (the tool catalog), `api.go` (tokens, REST, MCP), `auth.go`, `web.go` with `web/*.html`, `web/static/app.css` and `web/static/app.js`, `tls.go` (copied from Burrow). Tests: `engine_test.go` (including the simulated week), `collect_test.go` (fake SSH, Proxmox and TrueNAS servers, pinning), `obsidian_test.go` (fake Local REST API), `api_test.go` (tokens, REST, MCP over HTTP and stdio), `web_test.go` (setup, sign-in, cross-site posts, policy). `demo_test.go` seeds sample data for looking at the UI.
 
 ## 3. Project conventions
 
@@ -107,6 +108,23 @@ Muster and the homelab wiki keep each other up to date through the Local REST AP
 - **Disagreements go to Review.** A different IP than the one Muster connects to, or a note marked retired, inactive or archived for an asset that is answering, opens a Review item. Accepting it records it in the baseline; fixing the note closes it on the next sync. Nothing here scores.
 - **Write.** After each sync Muster writes `Muster.md` (posture and a table of assets) and one status note per counted asset (state, open findings, host facts, containers, listeners, Proxmox backups) into its own folder. It only rewrites a note when the content changed. It never edits the wiki's own notes; to show a status note inside a host note, embed it with `![[<asset>]]`.
 - The two folders may not overlap, and neither may leave the vault.
+
+## 5b. Agents: the API and MCP
+
+Muster is meant to be run by an agent as much as by hand. Every operation is a tool in one catalog, `ops.go`, and the catalog is served three ways, so a new tool shows up everywhere at once:
+
+| Door | How | Auth |
+|---|---|---|
+| MCP over HTTP | `POST /mcp`, Streamable HTTP with JSON responses | `Authorization: Bearer mst_...` |
+| MCP over stdio | `docker exec -i muster muster mcp` | Full access: whoever can exec into the container controls Muster anyway |
+| REST | `GET /api/v1` lists tools with JSON schemas; `GET /api/v1/<tool>?k=v` runs a read tool; `POST /api/v1/<tool>` runs any tool with a JSON body | Bearer token |
+| CLI | `muster call <tool> [json]`, arguments from stdin when the JSON is left out | Full access, inside the container |
+
+- **Read tools:** posture, list_assets, get_asset (every fact Muster holds), list_findings, glance, list_review, get_policy, list_connections, host_setup, wiki_status.
+- **Write tools:** add_connection (runs the first check), run_connection, delete_connection, set_tier, set_maintenance, set_counted, accept_risk, accept_review, take_muster. Write tools need a full-access token. The future action catalog (section 8) joins as write tools with the same safety nets.
+- **Secrets go in and never come out.** No tool returns a secret. `muster call add_connection` reads its arguments from stdin, so a provisioning script can pipe a freshly made token from the source system into Muster without it appearing in a command line, a log or an agent's context. That is how connections are set up by an agent.
+- **Tokens** are created in Settings (shown once) or with `muster token create <name> [read|full]`, stored as SHA-256 hashes, and revoked in Settings or with `muster token revoke <name>`. Failed bearer attempts are rate limited per address.
+- Until Tailscale is built in (11a), the HTTPS certificate is self-signed, so a remote MCP client must trust it or use the stdio door over SSH.
 
 ## 6. Scoring
 

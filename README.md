@@ -31,6 +31,8 @@ Every update backs up the database first, then prints the command to go back. Cl
 
 To add many Linux hosts from a shell: run `docker exec muster muster host-setup` and paste its output on each host, then `docker exec muster muster add-host <name> <address> <internet|core|internal>`.
 
+**AI agents.** Muster has an MCP server and a REST API. Create a token under Settings → Agents and API, then point an MCP client at `https://<server-ip>:39417/mcp` with the header `Authorization: Bearer <token>`. On the Docker host itself, `docker exec -i muster muster mcp` works with no token. A read-only token can see everything; a full-access token can also add connections, set tiers and maintenance, and accept risk.
+
 To keep your own changes, such as a backup folder on the NAS, put them in `~/muster/compose.override.yaml`. Updates never touch that file.
 
 ## 2. Tailscale

@@ -103,13 +103,35 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(hostInstall(pub))
+	case "mcp":
+		a, done, err := cliApp(cfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		err = a.mcpStdio(context.Background(), os.Stdin, os.Stdout)
+		done()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "call":
+		if err := callCmd(cfg, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "token":
+		if err := tokenCmd(cfg, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "add-host":
 		if err := addHostCmd(cfg, os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port]")
+		fmt.Fprintln(os.Stderr, "commands: serve | version | healthcheck | backup <file> | reset-password <password> | host-setup | add-host <name> <address> <internet|core|internal> [port] | call <tool> [json] | mcp | token create|list|revoke")
 		os.Exit(2)
 	}
 }
