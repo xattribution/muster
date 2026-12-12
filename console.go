@@ -158,7 +158,8 @@ func (m *consoleMgr) add(s *consoleSession) {
 // end closes a session for why, telling every window.
 func (s *consoleSession) end(why string) {
 	s.once.Do(func() {
-		close(s.done)
+		// the closed message is queued before done closes, so every window's writer
+		// still has it to send when it sees done
 		msg, _ := json.Marshal(map[string]any{"t": "closed", "why": why})
 		s.mu.Lock()
 		for v := range s.viewers {
@@ -168,6 +169,7 @@ func (s *consoleSession) end(why string) {
 			}
 		}
 		s.mu.Unlock()
+		close(s.done)
 		if s.closer != nil {
 			s.closer()
 		}
