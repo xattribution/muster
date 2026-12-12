@@ -146,7 +146,7 @@ class UiTest {
     /** On a screen short enough to scroll Settings, checking for an update keeps the page where it was. */
     @Test
     fun settingsKeepsPlace() {
-        pairAt("w412dp-h560dp-port-night-xxhdpi", "short")
+        val scenario = pairAt("w412dp-h560dp-port-night-xxhdpi", "short")
         waitFor("Open findings")
         tab("Settings")
         waitFor("This phone")
@@ -160,6 +160,11 @@ class UiTest {
         shot("short-settings")
         val s2 = compose.onNodeWithText("Remove this phone").fetchSemanticsNode().boundsInRoot.top
         assertTrue("Settings moved from $s1 to $s2 (title nodes $title1)", kotlin.math.abs(s1 - s2) < 60f)
+        // the screen built again from nothing (what a fold does) opens at the same place
+        scenario.recreate()
+        waitFor("Remove this phone")
+        val s3 = compose.onNodeWithText("Remove this phone").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("after a rebuild, Settings moved from $s2 to $s3", kotlin.math.abs(s2 - s3) < 60f)
     }
 
     @Test

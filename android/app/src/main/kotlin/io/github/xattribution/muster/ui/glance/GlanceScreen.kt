@@ -49,7 +49,7 @@ private fun ViewToggle(view: String, onView: (String) -> Unit) =
 private fun HostsView(onAsset: (String) -> Unit, onView: (String) -> Unit) {
     val load = rememberLoad("glance", everyMs = 30_000) { it.glance() }
     val g = load.value
-    Page("Glance", load.refreshing, load::refresh, error = load.error.takeIf { g == null }) {
+    Page("Glance", load.refreshing, load::refresh, error = load.error.takeIf { g == null }, place = "glance-hosts") {
         item(key = "view") { ViewToggle("hosts", onView) }
         if (g == null) {
             item { if (load.error == null) Busy() }
@@ -93,7 +93,7 @@ private fun ConnectionsView(onAsset: (String) -> Unit, onView: (String) -> Unit)
     val load = rememberLoad("network", everyMs = 60_000) { it.network() }
     var by by rememberSaveable { mutableStateOf("device") }
     val list = load.value
-    Page("Glance", load.refreshing, load::refresh, error = load.error.takeIf { list == null }) {
+    Page("Glance", load.refreshing, load::refresh, error = load.error.takeIf { list == null }, place = "glance-connections") {
         item(key = "view") { ViewToggle("connections", onView) }
         item(key = "by") { Segmented(listOf("device", "port", "protocol"), by, { "By $it" }) { by = it } }
         if (list == null) {

@@ -104,7 +104,7 @@ fun AssetDetailPane(name: String, showBack: Boolean, onBack: () -> Unit, onChang
         if (showBack) IconButton(onClick = onBack, modifier = Modifier.padding(start = 8.dp, top = 8.dp)) {
             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
         }
-        Page(name, load.refreshing, load::refresh, error = error ?: load.error.takeIf { d == null }) {
+        Page(name, load.refreshing, load::refresh, error = error ?: load.error.takeIf { d == null }, place = "asset:$name") {
             if (d == null) {
                 item { if (load.error == null) Busy() }
                 return@Page

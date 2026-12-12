@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,8 +52,17 @@ fun linkLine(): Pair<String, Boolean> {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Page(title: String, refreshing: Boolean, onRefresh: () -> Unit, error: String? = null, content: LazyListScope.() -> Unit) {
+fun Page(title: String, refreshing: Boolean, onRefresh: () -> Unit, error: String? = null, place: String = title, content: LazyListScope.() -> Unit) {
     val (line, bad) = linkLine()
+    // where the page is scrolled to lives with the app, not this composition: a page
+    // that is built again (a change, a refresh, a fold) opens at the same place
+    val places = LocalContext.current.graph.places
+    val list = remember(place) { places[place].let { LazyListState(it?.first ?: 0, it?.second ?: 0) } }
+    LaunchedEffect(list) {
+        // only while the content is there: a page still loading would save "the top" over it
+        snapshotFlow { if (list.layoutInfo.totalItemsCount > 2) list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset else null }
+            .collect { if (it != null) places[place] = it }
+    }
     val t = tokens
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     // the spinner shows for a pull, not for background refreshes
@@ -61,6 +72,7 @@ fun Page(title: String, refreshing: Boolean, onRefresh: () -> Unit, error: Strin
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 Modifier.readable().fillMaxWidth(),
+                state = list,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = insets.calculateTopPadding() + 24.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

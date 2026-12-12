@@ -17,6 +17,8 @@ class AppGraph(val app: Application, keyWrapper: (String) -> KeyWrapper) {
     val updater = Updater(app, connection)
     /** The last answer each screen loaded, so a screen comes back (a tab switch, a fold) with its data and its place. */
     val loads = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Any?>>()
+    /** Each page's scroll position (first item, offset), by page. */
+    val places = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
     /** The asset whose terminal is open, full screen, or null. */
     val console = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }
