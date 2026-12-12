@@ -8,7 +8,15 @@
 <a class="btn pri" href="/settings">Connect a system</a>
 </div>
 </section>
-{{else}}
+{{else}}{{$x := $d.Dash}}
+<div class="tiles">
+<a class="tile" href="#due"><span class="small faint">Findings</span><span class="tv">{{$x.Open}}</span><span class="small {{if $x.Overdue}}bad{{else}}faint{{end}}">{{$x.Overdue}} overdue, {{$x.DueSoon}} due in 72 h</span></a>
+<div class="tile"><span class="small faint">Updates waiting</span><span class="tv">{{add (add $x.SecurityPkgs $x.OtherPkgs) $x.Images}}</span><span class="small faint">{{$x.SecurityPkgs}} security, {{$x.OtherPkgs}} other packages, {{$x.Images}} images</span>
+<form method="post" action="/updates/check"><button class="btn" type="submit">Check images now</button></form></div>
+<a class="tile" href="/glance"><span class="small faint">Containers</span><span class="tv">{{$x.Running}}<span class="small faint"> of {{$x.Containers}}</span></span><span class="small faint">running, on {{$x.Hosts}} {{if eq $x.Hosts 1}}host{{else}}hosts{{end}}</span></a>
+<a class="tile" href="#review"><span class="small faint">Review</span><span class="tv">{{$x.Review}}</span><span class="small {{if $x.Flagged}}bad{{else}}faint{{end}}">{{if $x.Flagged}}{{$x.Flagged}} flagged{{else}}nothing flagged{{end}}</span></a>
+{{if $x.Failing}}<a class="tile" href="/settings"><span class="small faint">Sources</span><span class="tv bad">{{len $x.Failing}}</span><span class="small faint">failing of {{$x.Sources}}</span></a>{{end}}
+</div>
 <div class="row">
 <section class="col-side">
 <h2 class="sec">Posture<button class="btn info" type="button" aria-label="How posture is scored" title="Weighted share of assets inside their fix windows. The official value is taken at each day's muster; this is the value now.">i</button></h2>
@@ -87,7 +95,7 @@
 
 <div class="row">
 <section class="col-main">
-<h2 class="sec">Due next</h2>
+<h2 class="sec" id="due">Due next</h2>
 <div class="pane">
 {{if not $d.DueNext}}<div class="empty">Nothing open inside its window.</div>{{else}}
 <table class="t">

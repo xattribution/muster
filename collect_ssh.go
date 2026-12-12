@@ -89,6 +89,9 @@ type Container struct {
 	State  string `json:"state"`
 	Status string `json:"status"`
 	Ports  string `json:"ports"`
+	// Digests are the registry digests of the image the container runs
+	// (repo@sha256:...), comma-separated; empty for an image built locally
+	Digests string `json:"digests,omitempty"`
 }
 
 type Session struct {

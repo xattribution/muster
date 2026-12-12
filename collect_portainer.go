@@ -67,8 +67,9 @@ type portainerEndpoint struct {
 }
 
 type dockerContainer struct {
-	Names  []string          `json:"Names"`
-	Image  string            `json:"Image"`
+	Names   []string          `json:"Names"`
+	Image   string            `json:"Image"`
+	ImageID string            `json:"ImageID"`
 	State  string            `json:"State"`
 	Status string            `json:"Status"`
 	Labels map[string]string `json:"Labels"`
@@ -139,13 +140,25 @@ func collectPortainer(ctx context.Context, a *App, c *Conn) error {
 				managed[strings.ToLower(s.Name)] = true
 			}
 		}
+		// registry digests of each image, for update checks
+		digests := map[string]string{}
+		for _, ct := range cs {
+			if _, ok := digests[ct.ImageID]; ok || ct.ImageID == "" {
+				continue
+			}
+			var img struct {
+				RepoDigests []string `json:"RepoDigests"`
+			}
+			_ = portainerGet(ctx, hc, c, fmt.Sprintf("/endpoints/%d/docker/images/%s/json", ep.ID, url.PathEscape(ct.ImageID)), &img)
+			digests[ct.ImageID] = strings.Join(img.RepoDigests, ",")
+		}
 		groups := map[string][]Container{}
 		for _, ct := range cs {
 			proj := ct.Labels["com.docker.compose.project"]
 			if proj == "" || strings.HasPrefix(proj, "ix-") {
 				continue
 			}
-			groups[proj] = append(groups[proj], Container{Name: strings.TrimPrefix(firstOf(ct.Names), "/"), Image: ct.Image, State: ct.State, Status: ct.Status, Ports: portList(ct)})
+			groups[proj] = append(groups[proj], Container{Name: strings.TrimPrefix(firstOf(ct.Names), "/"), Image: ct.Image, State: ct.State, Status: ct.Status, Ports: portList(ct), Digests: digests[ct.ImageID]})
 		}
 		names := make([]string, 0, len(groups))
 		for n := range groups {

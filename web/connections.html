@@ -1,0 +1,28 @@
+{{define "content"}}{{$d := .Data}}
+<main>
+<section>
+<div class="sec-row"><h1 class="sec">Connections<button class="btn info" type="button" aria-label="About connections" title="Every port each host listens on, with its process, and every port a container publishes, with its image. Reach says how far it goes: this host only, the tailnet, the LAN, all addresses, or a public address.">i</button></h1>
+<nav class="seg" aria-label="View"><a href="/glance">Hosts</a><a href="/glance?view=connections" aria-current="page">Connections</a></nav></div>
+<div style="display: flex; gap: 12px; align-items: center; margin: 4px 4px 12px; flex-wrap: wrap">
+<nav class="seg" aria-label="Group by"><a href="?view=connections&by=device" {{if eq $d.By "device"}}aria-current="page"{{end}}>By device</a><a href="?view=connections&by=port" {{if eq $d.By "port"}}aria-current="page"{{end}}>By port</a><a href="?view=connections&by=protocol" {{if eq $d.By "protocol"}}aria-current="page"{{end}}>By protocol</a></nav>
+<span class="small faint">{{$d.Total}} sockets, {{$d.Wide}} reachable beyond their host</span>
+</div>
+{{if not $d.Groups}}<div class="pane"><div class="empty">No sockets reported yet.</div></div>{{end}}
+{{range $d.Groups}}
+<div style="margin: 18px 4px 8px"><span class="b" style="font-size: 17px">{{.Name}}</span> <span class="small faint">{{len .Rows}}</span></div>
+<div class="pane scroll">
+<table class="t" style="min-width: 640px">
+<thead><tr>{{if ne $d.By "device"}}<th scope="col" style="width: 18%">Device</th>{{end}}{{if ne $d.By "port"}}<th scope="col" style="width: 12%">Port</th>{{end}}<th scope="col" style="width: 26%">Service</th><th scope="col" style="width: 22%">Address</th><th scope="col" style="width: 22%">Reach</th></tr></thead>
+<tbody>{{range .Rows}}<tr>
+{{if ne $d.By "device"}}<td class="b">{{.Asset}}</td>{{end}}
+{{if ne $d.By "port"}}<td class="b">{{.Port}}/{{.Proto}}</td>{{end}}
+<td>{{.Service}}{{if .Image}}<div class="small faint id">{{.Image}}{{if .Target}} → {{.Target}}{{end}}</div>{{end}}</td>
+<td class="id muted">{{.Address}}</td>
+<td class="muted">{{.Reach}}</td>
+</tr>{{end}}</tbody>
+</table>
+</div>
+{{end}}
+</section>
+</main>
+{{end}}

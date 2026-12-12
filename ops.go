@@ -269,7 +269,7 @@ func init() {
 				}
 				out["open_findings"], out["recently_closed"] = open, closed
 				facts := map[string]any{}
-				for _, src := range []string{"ssh", "proxmox", "pvenode", "truenas", "wiki"} {
+				for _, src := range []string{"ssh", "proxmox", "pvenode", "truenas", "wiki", "portainer", "images"} {
 					var raw json.RawMessage
 					if at, ok := a.st.facts(as.ID, src, &raw); ok {
 						facts[src] = map[string]any{"at": ts(at), "data": raw}
@@ -383,6 +383,27 @@ func init() {
 			}},
 		{Name: "list_dependencies", Description: "Every dependency link Muster knows besides parents: asset, what it depends on, why, detail and where the link came from (a collector, or owner for links set by hand).",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.st.edges(), nil }},
+		{Name: "dashboard", Description: "What the Home screen shows in one call: posture with counts and the last 30 musters, findings overdue, due within 72 hours and open, pending security and other package updates, container image updates, hosts, containers running of all, review items and flagged ones, failing sources, the busiest hosts (CPU, memory, fullest disk) and the next findings coming due.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.dashboard(), nil }},
+		{Name: "network", Description: "Every socket Muster knows of, for the Connections view: what each host listens on (port, protocol, address, process) and what each container publishes (with its image and the port inside), and how far each reaches: this host only, tailnet, LAN, all addresses or a public address.",
+			Params: []Param{sp("asset", "only this host", false)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				out := []Socket{}
+				for _, so := range a.st.sockets() {
+					if n := in.str("asset"); n == "" || strings.EqualFold(n, so.Asset) {
+						out = append(out, so)
+					}
+				}
+				return out, nil
+			}},
+		{Name: "map", Description: "The map as a graph: every counted asset with its kind, tier, state, open findings, containers and reachable ports, plus an Internet node; edges say what runs on what, what depends on what (stores data on, backs up to, managed by, depends on) and which assets face the internet.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) {
+				n, e := a.st.mapGraph()
+				if e == nil {
+					e = []MapEdge{}
+				}
+				return map[string]any{"nodes": n, "edges": e}, nil
+			}},
 		{Name: "console_sessions", Description: "Open Console sessions (terminals and Proxmox screens): asset, kind, account, client, start, windows attached, seconds since the last input.",
 			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.console.list(), nil }},
 		{Name: "console_snapshot", Description: "The last lines of an open terminal session on an asset, as plain text, to see what is on its screen without touching it. Open one with console_open first if none is open.",
@@ -536,6 +557,20 @@ func init() {
 					return nil, bad("%s", err.Error())
 				}
 				return res, nil
+			}},
+		{Name: "check_updates", Write: true, Description: "Check containers for newer images in their registries now: all of them, one asset's (a host or a Portainer stack), or one container's. A newer image is a low finding, \"Update available: <container>\". Muster also checks on its own, using answers up to six hours old.",
+			Params: []Param{sp("asset", "only this host or stack", false), sp("container", "only this container (with asset)", false)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+				defer cancel()
+				list := a.checkImages(ctx, true, in.str("asset"), in.str("container"))
+				n := 0
+				for _, s := range list {
+					if s.Status == "available" {
+						n++
+					}
+				}
+				return map[string]any{"checked": len(list), "updates": n, "containers": list}, nil
 			}},
 		{Name: "new_join_command", Write: true, Description: "Make a new one-line join command for adding Linux hosts (the old one stops working). It works on any number of hosts for 24 hours; run it on each host, and remove with the returned remove command.",
 			Params: []Param{sp("tier", tierDesc+" Default internal.", false)},

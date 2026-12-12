@@ -1,7 +1,7 @@
 {{define "content"}}{{$d := .Data}}
 <main>
 <section>
-<h1 class="sec">Assets</h1>
+<div class="sec-row"><h1 class="sec">Assets</h1><nav class="seg" aria-label="View"><a href="/assets" aria-current="page">List</a><a href="/assets?view=map">Map</a></nav></div>
 {{if not $d.Tiers}}<div class="pane pad">No assets yet. <a href="/settings" style="color: var(--link)">Connect a system</a> and its assets appear here.</div>{{end}}
 {{range $d.Tiers}}{{$t := .}}
 <div style="margin: 18px 4px 8px; display: flex; gap: 10px; align-items: baseline"><span class="b" style="font-size: 17px">{{.Name}}</span><span class="small faint">Weight {{.Weight}}, {{.Summary}}</span></div>

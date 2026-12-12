@@ -1,0 +1,9 @@
+{{define "content"}}
+<main>
+<section>
+<div class="sec-row"><h1 class="sec">Assets</h1><nav class="seg" aria-label="View"><a href="/assets">List</a><a href="/assets?view=map" aria-current="page">Map</a></nav></div>
+<div class="pane pad" id="map"><div class="empty">Loading the map</div></div>
+</section>
+</main>
+<script type="module" src="/static/map-page.js"></script>
+{{end}}

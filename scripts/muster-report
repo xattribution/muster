@@ -108,8 +108,9 @@ printf ',"services_running":%s,"services_failed":"%s"' "$running" "$(esc "$faile
 printf ',"containers":['
 first=1
 if command -v docker >/dev/null; then
-  docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null | while IFS=$'\t' read -r n img state status ports; do
-    sep; printf '{"name":"%s","image":"%s","state":"%s","status":"%s","ports":"%s"}' "$(esc "$n")" "$(esc "$img")" "$(esc "$state")" "$(esc "$status")" "$(esc "$ports")"
+  docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{.ID}}' 2>/dev/null | while IFS=$'\t' read -r n img state status ports id; do
+    digests=$(docker image inspect --format '{{join .RepoDigests ","}}' "$(docker inspect --format '{{.Image}}' "$id" 2>/dev/null)" 2>/dev/null)
+    sep; printf '{"name":"%s","image":"%s","state":"%s","status":"%s","ports":"%s","digests":"%s"}' "$(esc "$n")" "$(esc "$img")" "$(esc "$state")" "$(esc "$status")" "$(esc "$ports")" "$(esc "$digests")"
   done
 fi
 printf ']'

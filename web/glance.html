@@ -2,7 +2,8 @@
 {{define "content"}}{{$d := .Data}}
 <main>
 <section>
-<h1 class="sec">Hosts<button class="btn info" type="button" aria-label="About these numbers" title="CPU is the 5-minute load as a share of cores. A bar turns red at 90%. Values are from each host's latest report.">i</button></h1>
+<div class="sec-row"><h1 class="sec">Hosts<button class="btn info" type="button" aria-label="About these numbers" title="CPU is the 5-minute load as a share of cores. A bar turns red at 90%. Values are from each host's latest report.">i</button></h1>
+<nav class="seg" aria-label="View"><a href="/glance" aria-current="page">Hosts</a><a href="/glance?view=connections">Connections</a></nav></div>
 {{if $d.Rows}}<div class="pane narrow">
 {{range $d.Rows}}<a class="gl" href="/assets/{{.Asset.ID}}">
 <div class="gl-top"><span class="b">{{.Asset.Name}}</span>{{if .Silent}}<span class="small" style="color: var(--bad)">Not answering</span>{{else if .Failed}}<span class="small" style="color: var(--bad)">{{.Failed}} failed</span>{{else if .Containers}}<span class="small faint">{{.Containers}} containers</span>{{end}}</div>

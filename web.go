@@ -20,20 +20,21 @@ import (
 )
 
 type App struct {
-	dev     *devState
-	devMux  http.Handler
-	tether  *tether
-	console *consoleMgr
-	cfg     Config
-	st      *Store
-	certs   *certSource
-	tmpl    map[string]*template.Template
-	logins  *limiter
-	running *keyLock
+	dev       *devState
+	devMux    http.Handler
+	tether    *tether
+	console   *consoleMgr
+	imageKick chan struct{}
+	cfg       Config
+	st        *Store
+	certs     *certSource
+	tmpl      map[string]*template.Template
+	logins    *limiter
+	running   *keyLock
 }
 
 func newApp(cfg Config, st *Store, certs *certSource) *App {
-	a := &App{cfg: cfg, st: st, certs: certs, logins: newLimiter(), running: newKeyLock(), dev: newDevState(), console: newConsoleMgr()}
+	a := &App{cfg: cfg, st: st, certs: certs, logins: newLimiter(), running: newKeyLock(), dev: newDevState(), console: newConsoleMgr(), imageKick: make(chan struct{}, 1)}
 	a.tmpl = parseTemplates()
 	a.devMux = a.deviceRoutes()
 	a.tether = newTether(a)
@@ -63,6 +64,7 @@ var funcs = template.FuncMap{
 	"kindLabel": func(k string) string { return connLabel[k] },
 	"add":       func(a, b int) int { return a + b },
 	"mul":       func(a, b int) int { return a * b },
+	"imgOf":     func(m imageFacts, name string) ImageStatus { return m[name] },
 	"sub":       func(a, b int64) int64 { return a - b },
 	"span":      span,
 	"meterOf":   func(p float64) *Meter { return meter(p, fmt.Sprintf("%.0f%%", p)) },
@@ -135,6 +137,16 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /{$}", a.requireUser(a.overview))
 	mux.HandleFunc("GET /assets", a.requireUser(a.assetsPage))
 	mux.HandleFunc("GET /glance", a.requireUser(a.glancePage))
+	mux.HandleFunc("GET /assets/map.json", a.requireUser(a.mapJSON))
+	mux.HandleFunc("GET /assets/by-name/{name}", a.requireUser(func(w http.ResponseWriter, r *http.Request) {
+		if as, ok := a.st.assetByName(r.PathValue("name")); ok {
+			http.Redirect(w, r, fmt.Sprintf("/assets/%d", as.ID), http.StatusSeeOther)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	mux.HandleFunc("POST /assets/{id}/check-updates", a.requireUser(a.assetCheckUpdates))
+	mux.HandleFunc("POST /updates/check", a.requireUser(a.checkAllUpdates))
 	mux.HandleFunc("GET /assets/{id}", a.requireUser(a.assetPage))
 	mux.HandleFunc("POST /assets/{id}", a.requireUser(a.assetPost))
 	mux.HandleFunc("POST /findings/{id}/risk", a.requireUser(a.riskPost))
@@ -318,6 +330,7 @@ type Overview struct {
 	Columns    []string
 	DueNext    []DueRow
 	Review     []ReviewRow
+	Dash       Dashboard
 	Conns      int
 	LastRun    int64
 	Errors     int
@@ -382,6 +395,7 @@ func (a *App) overview(w http.ResponseWriter, r *http.Request) {
 		d := a.st.reviewDetail(r)
 		ov.Review = append(ov.Review, ReviewRow{ReviewItem: r, Detail: d, Prompt: reviewPrompt(d)})
 	}
+	ov.Dash = a.dashboard()
 	for _, c := range a.st.conns() {
 		ov.Conns++
 		if c.LastErr != "" {
@@ -589,6 +603,10 @@ type AssetsView struct {
 }
 
 func (a *App) assetsPage(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "map" {
+		a.render(w, r, "map", "assets", nil)
+		return
+	}
 	p := a.st.posture(now())
 	open := a.st.findings(`f.closed=0`)
 	a.render(w, r, "assets", "assets", AssetsView{Tiers: a.board(p, open, now()), All: tiers, Labels: tierLabel})
@@ -615,6 +633,7 @@ type AssetView struct {
 	Impact     []ImpactRow
 	Needs      []ImpactRow // what this asset depends on
 	Ignored    []Ignored
+	Images     imageFacts
 	Console    string // terminal, desktop or ""
 	ConsoleWhy string
 }
@@ -695,6 +714,7 @@ func (a *App) assetPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Impact = a.impactRows(a.st.impact(as.Name), 0, nil)
 	v.Ignored = a.st.ignoredFor(as.ID)
+	a.st.facts(as.ID, "images", &v.Images)
 	v.Console = a.consoleKind(as)
 	if v.Console == "" {
 		v.ConsoleWhy = a.consoleWhy(as)
@@ -1015,7 +1035,64 @@ type GlanceServed struct {
 }
 
 func (a *App) glancePage(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "connections" {
+		a.render(w, r, "connections", "glance", a.connectionsView(r.URL.Query().Get("by")))
+		return
+	}
 	a.render(w, r, "glance", "glance", a.glance())
+}
+
+// ConnGroup is one heading of the Connections view and its sockets.
+type ConnGroup struct {
+	Name string
+	Rows []Socket
+}
+
+type ConnectionsView struct {
+	By     string // device, port or protocol
+	Groups []ConnGroup
+	Total  int
+	Wide   int // reachable beyond the host
+}
+
+func (a *App) connectionsView(by string) ConnectionsView {
+	if by != "port" && by != "protocol" {
+		by = "device"
+	}
+	v := ConnectionsView{By: by}
+	idx := map[string]int{}
+	for _, so := range a.st.sockets() {
+		v.Total++
+		if so.Reach != "this host only" {
+			v.Wide++
+		}
+		key := so.Asset
+		switch by {
+		case "port":
+			key = fmt.Sprintf("%d/%s", so.Port, so.Proto)
+		case "protocol":
+			key = strings.ToUpper(so.Proto)
+		}
+		i, ok := idx[key]
+		if !ok {
+			i = len(v.Groups)
+			idx[key] = i
+			v.Groups = append(v.Groups, ConnGroup{Name: key})
+		}
+		v.Groups[i].Rows = append(v.Groups[i].Rows, so)
+	}
+	if by == "port" {
+		sort.SliceStable(v.Groups, func(i, j int) bool { return v.Groups[i].Rows[0].Port < v.Groups[j].Rows[0].Port })
+	}
+	return v
+}
+
+func (a *App) mapJSON(w http.ResponseWriter, r *http.Request) {
+	n, e := a.st.mapGraph()
+	if e == nil {
+		e = []MapEdge{}
+	}
+	jsonOut(w, 200, map[string]any{"nodes": n, "edges": e, "sockets": a.st.sockets()})
 }
 
 func (a *App) glance() GlanceView {
@@ -1193,4 +1270,41 @@ func (a *App) hostSignin(w http.ResponseWriter, r *http.Request) {
 		msg += " Console on for " + res.Console + "."
 	}
 	http.Redirect(w, r, "/settings?ok="+url.QueryEscape(msg)+"#hosts", http.StatusSeeOther)
+}
+
+func (a *App) assetCheckUpdates(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	as, ok := a.st.assetByID(id)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	list := a.checkImages(ctx, true, as.Name, r.FormValue("container"))
+	http.Redirect(w, r, fmt.Sprintf("/assets/%d?ok=%s", id, url.QueryEscape(updateSummary(list))), http.StatusSeeOther)
+}
+
+func (a *App) checkAllUpdates(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	list := a.checkImages(ctx, true, "", "")
+	http.Redirect(w, r, "/?ok="+url.QueryEscape(updateSummary(list)), http.StatusSeeOther)
+}
+
+func updateSummary(list []ImageStatus) string {
+	n, unknown := 0, 0
+	for _, s := range list {
+		switch s.Status {
+		case "available":
+			n++
+		case "unknown":
+			unknown++
+		}
+	}
+	msg := fmt.Sprintf("Checked %d containers: %d with a newer image", len(list), n)
+	if unknown > 0 {
+		msg += fmt.Sprintf(", %d couldn't be checked", unknown)
+	}
+	return msg + "."
 }

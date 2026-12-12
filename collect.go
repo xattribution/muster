@@ -156,6 +156,12 @@ func (a *App) runConn(ctx context.Context, c Conn) error {
 		return err
 	}
 	_, _ = a.st.exec(`UPDATE connections SET last_run=?, last_ok=?, last_err='' WHERE id=?`, t, t, c.ID)
+	if c.Kind == "ssh" || c.Kind == "portainer" {
+		select { // containers may have changed: recheck images (from the cache, mostly)
+		case a.imageKick <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -164,6 +170,16 @@ func (a *App) scheduler(ctx context.Context) {
 	if a.cfg.DevNoTimer {
 		return
 	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-a.imageKick:
+				a.checkImages(ctx, false, "", "")
+			}
+		}
+	}()
 	next := nextMuster(time.Now(), a.st.policy())
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
