@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -193,6 +195,7 @@ fun AddHostSheet(onDismiss: () -> Unit, startAddress: String = "", startName: St
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var added by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), shape = SheetShape, containerColor = tokens.pane) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (startName.isBlank()) "Add a host" else "Set up $startName", style = MaterialTheme.typography.headlineSmall)
@@ -210,13 +213,17 @@ fun AddHostSheet(onDismiss: () -> Unit, startAddress: String = "", startName: St
             Segmented(listOf("internet", "core", "internal"), tier, { mapOf("internet" to "Internet", "core" to "Core", "internal" to "Internal")[it]!! }) { tier = it }
             result?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (failed) tokens.bad else tokens.ink2) }
             if (busy) Text("Signing in and setting up. Windows can take a few minutes.", style = MaterialTheme.typography.bodySmall, color = tokens.ink3)
-            SheetButtons(if (busy) "Working" else "Add", enabled = !busy && address.isNotBlank() && user.isNotBlank() && password.isNotEmpty(), onCancel = { if (!busy) onDismiss() }) {
+            // once it worked there is nothing left to enter: one button closes the sheet
+            if (added) Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = tokens.accent, contentColor = tokens.onAccent)) { Text("Done") }
+            else SheetButtons(if (busy) "Working" else if (startName.isBlank()) "Add" else "Set up", enabled = !busy && address.isNotBlank() && user.isNotBlank() && password.isNotEmpty(), onCancel = { if (!busy) onDismiss() }) {
                 busy = true
                 result = null
                 scope.launch {
                     try {
                         val r = conn.use { it.addHost(address, port.toIntOrNull() ?: 22, user, password, name, tier) }
                         failed = !r.checked
+                        added = r.checked
                         result = (r.steps + listOfNotNull(r.check)).joinToString("\n")
                         password = ""
                     } catch (e: Exception) {

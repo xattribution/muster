@@ -22,6 +22,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -233,8 +234,10 @@ func sshRun(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader
 		return "", err
 	}
 	defer sess.Close()
-	var out bytes.Buffer
-	sess.Stdout, sess.Stderr, sess.Stdin = &out, &out, stdin
+	// stdout and stderr are copied by two goroutines: one buffer behind a lock,
+	// or the writes race and output goes missing
+	out := &lockedBuffer{}
+	sess.Stdout, sess.Stderr, sess.Stdin = out, out, stdin
 	done := make(chan error, 1)
 	go func() { done <- sess.Run(cmd) }()
 	select {
@@ -245,9 +248,30 @@ func sshRun(ctx context.Context, client *ssh.Client, cmd string, stdin io.Reader
 	}
 }
 
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func bootstrapOverSSH(ctx context.Context, client *ssh.Client, in HostLogin, account, pub, caPub string) (string, string, error) {
 	if out, err := sshRun(ctx, client, "uname -s", nil); err == nil && strings.TrimSpace(out) != "" {
 		return bootstrapUnix(ctx, client, in, account, pub, caPub)
+	}
+	// only a host that says it's Windows gets the PowerShell setup
+	if out, _ := sshRun(ctx, client, "cmd /c ver", nil); !strings.Contains(strings.ToLower(out), "windows") {
+		return out, "", errors.New("signed in, but couldn't tell which system the host runs (uname and ver both failed)")
 	}
 	// Windows: OpenSSH's default shell is cmd or PowerShell, and both take this form
 	out, err := uploadAndRun(ctx, func(cmd string) (string, error) { return sshRun(ctx, client, cmd, nil) }, windowsSetup(pub, caPub, account))
@@ -255,10 +279,8 @@ func bootstrapOverSSH(ctx context.Context, client *ssh.Client, in HostLogin, acc
 }
 
 func bootstrapUnix(ctx context.Context, client *ssh.Client, in HostLogin, account, pub, caPub string) (string, string, error) {
-	console := ""
-	if in.User != "root" {
-		console = account
-	}
+	// the Console logs in as the account that signed in, root included
+	console := account
 	script := "set -e\nMUSTER_CONSOLE_USER='" + strings.ReplaceAll(console, "'", "") + "'\n" + hostInstallBody(pub) + "\n" + consoleSetup(caPub) +
 		"\necho \"MUSTER_HOSTNAME=$(hostname -s 2>/dev/null || hostname)\"\necho \"MUSTER_CONSOLE_ON=$CONSOLE_ON\"\n"
 	// the script goes to a private file first, so sudo can read the password from stdin

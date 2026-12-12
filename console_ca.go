@@ -89,7 +89,12 @@ func consoleAuth(stateDir, account, asset string) (ssh.AuthMethod, error) {
 func consoleSetup(caPub string) string {
 	return `CONSOLE_USER="${MUSTER_CONSOLE_USER-${SUDO_USER:-}}"
 CONSOLE_ON=""
-if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != root ] && id "$CONSOLE_USER" >/dev/null 2>&1 && [ -f /etc/ssh/sshd_config ] && command -v sshd >/dev/null; then
+# root only when asked for by name (signing in as root), and only where sshd lets root in with a key
+if [ "$CONSOLE_USER" = root ] && { [ "${MUSTER_CONSOLE_USER-}" != root ] || sshd -T 2>/dev/null | grep -qi '^permitrootlogin no'; }; then
+  [ "${MUSTER_CONSOLE_USER-}" = root ] && echo "sshd doesn't let root sign in, so the Console stays off. Sign in as another administrator to turn it on." >&2
+  CONSOLE_USER=""
+fi
+if [ -n "$CONSOLE_USER" ] && id "$CONSOLE_USER" >/dev/null 2>&1 && [ -f /etc/ssh/sshd_config ] && command -v sshd >/dev/null; then
   echo '` + strings.TrimSpace(caPub) + `' > /etc/ssh/muster_ca.pub
   install -d -m 755 /etc/ssh/muster_principals
   echo "$CONSOLE_USER" > "/etc/ssh/muster_principals/$CONSOLE_USER"
