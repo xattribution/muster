@@ -97,7 +97,12 @@ func (s *Store) sockets() []Socket {
 			if _, ok := published[proto+"/"+l.Port]; ok {
 				continue // the container row already says it
 			}
+			seen := map[string]bool{} // ss lists a port once per socket, so SO_REUSEPORT services repeat
 			for _, a := range strings.Split(l.Addr, ", ") {
+				if seen[a] {
+					continue
+				}
+				seen[a] = true
 				out = append(out, Socket{Asset: as.Name, Proto: proto, Port: port, Address: a, Reach: reachOf(a), Service: firstNonEmpty(l.Proc, "unknown")})
 			}
 		}
