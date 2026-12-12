@@ -244,6 +244,8 @@ data class UpdateItem(
     val can: Boolean = false,
     val why: String = "",
     val note: String = "",
+    /** A host to set up again before Muster may update this: its address. */
+    @SerialName("setup_address") val setupAddress: String = "",
 )
 
 /** One update or rollback in the history. */

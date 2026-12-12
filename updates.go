@@ -47,8 +47,9 @@ type UpdateItem struct {
 	Items     []string  `json:"items,omitempty"` // a stack's containers with newer images, "name current → new"
 	Undo      string    `json:"undo"`            // snapshot, previous image, previous version, or "" when there's no way back
 	Can       bool      `json:"can"`
-	Why       string    `json:"why,omitempty"`  // why it can't be updated from Muster
-	Note      string    `json:"note,omitempty"` // what to know before it runs
+	Why       string    `json:"why,omitempty"`           // why it can't be updated from Muster
+	Note      string    `json:"note,omitempty"`          // what to know before it runs
+	SetupAt   string    `json:"setup_address,omitempty"` // a host to set up again first: its address`
 	level     int
 	deps      int
 	tier      int
@@ -192,6 +193,7 @@ func (a *App) updatesWaiting() []UpdateItem {
 				it.Why = "Windows updates aren't run from Muster yet"
 			case !hf.Actions:
 				it.Why = "Set this host up again (Add a host or the join command) so Muster may update it"
+				it.SetupAt = sshConn[strings.ToLower(as.Name)].Host
 			default:
 				it.Can = true
 			}
@@ -259,6 +261,7 @@ func (a *App) updatesWaiting() []UpdateItem {
 				it.Why = "Muster has no SSH connection to " + firstNonEmpty(it.Host, "this host") + ", and this isn't a Portainer stack"
 			case !hhf.Actions:
 				it.Why = "Set " + it.Host + " up again so Muster may update its containers"
+				it.SetupAt = sshConn[strings.ToLower(it.Host)].Host
 			case c.Compose == "" && !isStack:
 				it.Why = "Not started by Docker Compose, so Muster can't recreate it"
 			default:

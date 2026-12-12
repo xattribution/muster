@@ -62,6 +62,7 @@ private sealed interface Sheet {
     data class Item(val it: UpdateItem) : Sheet
     data class Done(val a: UpdateAction) : Sheet
     data class All(val items: List<UpdateItem>) : Sheet
+    data class Setup(val address: String, val name: String) : Sheet
 }
 
 /**
@@ -142,7 +143,9 @@ fun UpdatesScreen() {
         }
     }
     when (val s = sheet) {
-        is Sheet.Item -> ItemSheet(s.it, running = v?.running != null, onDismiss = { sheet = null }) { sheet = null; run { api -> api.update(asset = s.it.asset, kind = s.it.kind, target = s.it.target) } }
+        is Sheet.Item -> ItemSheet(s.it, running = v?.running != null, onDismiss = { sheet = null },
+            onSetup = { sheet = Sheet.Setup(s.it.setupAddress, if (s.it.kind == "container") s.it.host else s.it.asset) }) { sheet = null; run { api -> api.update(asset = s.it.asset, kind = s.it.kind, target = s.it.target) } }
+        is Sheet.Setup -> io.github.xattribution.muster.ui.settings.AddHostSheet(onDismiss = { sheet = null; load.refresh() }, startAddress = s.address, startName = s.name)
         is Sheet.Done -> DoneSheet(s.a, onDismiss = { sheet = null }) { sheet = null; run { api -> api.rollback(s.a.id) } }
         is Sheet.All -> AllSheet(s.items, onDismiss = { sheet = null }) { sheet = null; run { api -> api.update(all = true) } }
         null -> Unit
@@ -232,7 +235,7 @@ private fun UpdateSwipe(enabled: Boolean, onUpdate: () -> Unit, content: @Compos
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ItemSheet(it: UpdateItem, running: Boolean, onDismiss: () -> Unit, onUpdate: () -> Unit) {
+private fun ItemSheet(it: UpdateItem, running: Boolean, onDismiss: () -> Unit, onSetup: () -> Unit, onUpdate: () -> Unit) {
     val t = tokens
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), shape = SheetShape, containerColor = t.pane) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -260,6 +263,7 @@ private fun ItemSheet(it: UpdateItem, running: Boolean, onDismiss: () -> Unit, o
                 }
             }
             if (it.can) SheetButtons(if (running) "Running" else "Update", enabled = !running, onDismiss, onAction = onUpdate)
+            else if (it.setupAddress.isNotBlank()) SheetButtons("Set up again", enabled = true, onDismiss, onAction = onSetup)
         }
     }
 }
