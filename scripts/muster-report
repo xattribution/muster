@@ -11,10 +11,13 @@ first=1; sep() { if [ $first -eq 1 ]; then first=0; else printf ','; fi; }
 running=$(uname -r)
 installed=$(ls -1 /boot/vmlinuz-* 2>/dev/null | sed 's|/boot/vmlinuz-||' | sort -V | tail -n1)
 reboot=false; [ -f /var/run/reboot-required ] && reboot=true
-[ -n "$installed" ] && [ "$installed" != "$running" ] && reboot=true
+# compare only real version numbers (Alpine's vmlinuz-lts and Arch's vmlinuz-linux name a flavor)
+case "$installed" in [0-9]*) [ "$installed" != "$running" ] && reboot=true ;; *) installed="" ;; esac
+if command -v needs-restarting >/dev/null; then needs-restarting -r >/dev/null 2>&1; [ $? -eq 1 ] && reboot=true; fi
 lists=$(find /var/lib/apt/lists -maxdepth 1 -type f -name '*Packages*' -printf '%T@\n' 2>/dev/null | sort -n | tail -n1 | cut -d. -f1)
 unattended=false
 if [ -f /etc/apt/apt.conf.d/20auto-upgrades ] && grep -q 'Unattended-Upgrade "1"' /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null; then unattended=true; fi
+if command -v systemctl >/dev/null && systemctl is-enabled dnf-automatic.timer dnf-automatic-install.timer dnf5-automatic.timer 2>/dev/null | grep -q '^enabled'; then unattended=true; fi
 
 printf '{"v":1,"hostname":"%s","os":"%s","kernel_running":"%s","kernel_installed":"%s","reboot_required":%s,"lists_mtime":%s,"unattended":%s,"uptime_s":%s' \
   "$(esc "$(hostname)")" "$(esc "${PRETTY_NAME:-unknown}")" "$(esc "$running")" "$(esc "$installed")" "$reboot" "${lists:-0}" "$unattended" "$(cut -d. -f1 /proc/uptime)"
@@ -22,21 +25,49 @@ printf '{"v":1,"hostname":"%s","os":"%s","kernel_running":"%s","kernel_installed
 # pending packages: "Inst name [old] (new origin:release [arch])"
 printf ',"packages":['
 first=1
+pkg() { sep; printf '{"name":"%s","from":"%s","to":"%s","origin":"%s","security":%s}' "$(esc "$1")" "$(esc "$2")" "$(esc "$3")" "$(esc "$4")" "$5"; }
 if command -v apt-get >/dev/null; then
   apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | awk '/^Inst /' | while read -r _ name rest; do
     old=$(printf '%s' "$rest" | sed -n 's/^\[\([^]]*\)\].*/\1/p')
     new=$(printf '%s' "$rest" | sed -n 's/.*(\([^ ]*\) .*/\1/p')
     origin=$(printf '%s' "$rest" | sed -n 's/.*([^ ]* \([^[]*\) \[.*/\1/p')
     sec=false; case "$origin" in *security*|*Security*) sec=true ;; esac
-    sep; printf '{"name":"%s","from":"%s","to":"%s","origin":"%s","security":%s}' "$(esc "$name")" "$(esc "$old")" "$(esc "$new")" "$(esc "$origin")" "$sec"
+    pkg "$name" "$old" "$new" "$origin" "$sec"
   done
+elif command -v dnf >/dev/null || command -v yum >/dev/null; then
+  # Fedora, RHEL, Rocky, Alma, Amazon Linux: security from the advisories (NEVRA in column 3)
+  pm=$(command -v dnf || command -v yum)
+  secs=$($pm -q updateinfo list --security --updates 2>/dev/null | awk '{print $3}')
+  $pm -q check-update 2>/dev/null | awk 'NF==3 && $1 ~ /\./ {print $1, $2, $3}' | while read -r na ver repo; do
+    name=${na%.*}
+    old=$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' "$name" 2>/dev/null | tail -n1)
+    sec=false; printf '%s\n' "$secs" | grep -q "^$name-[0-9]" && sec=true
+    pkg "$name" "$old" "$ver" "$repo" "$sec"
+  done
+elif command -v zypper >/dev/null; then
+  # openSUSE and SLES: "S | Repository | Name | Current | Available | Arch"
+  zypper -q --non-interactive lu 2>/dev/null | awk -F'|' 'NR>2 && NF>=6 {for(i=2;i<=5;i++) gsub(/^ +| +$/,"",$i); print $3, $4, $5, $2}' | while read -r name old new repo; do
+    pkg "$name" "$old" "$new" "$repo" false
+  done
+elif command -v apk >/dev/null; then
+  # Alpine: "name-new arch {origin} (license) [upgradable from: name-old]"
+  apk -u list 2>/dev/null | while read -r line; do
+    newp=${line%% *}
+    oldp=$(printf '%s' "$line" | sed -n 's/.*upgradable from: \([^]]*\)\].*/\1/p')
+    name=$(printf '%s' "$oldp" | sed -E 's/-[0-9][^-]*-r[0-9]+$//')
+    pkg "$name" "${oldp#"$name"-}" "${newp#"$name"-}" "alpine" false
+  done
+elif command -v pacman >/dev/null; then
+  # Arch: "name old -> new" against the last synced database
+  pacman -Qu 2>/dev/null | while read -r name old _ new; do pkg "$name" "$old" "$new" "arch" false; done
 fi
 printf ']'
 
 # listening sockets (address and port; process names need root, which this has through sudo)
 printf ',"listening":['
 first=1
-ss -H -tulnp 2>/dev/null | awk '{print $1, $5, $7}' | sort -u | while read -r proto addr procs; do
+{ if command -v ss >/dev/null; then ss -H -tulnp 2>/dev/null | awk '{print $1, $5, $7}'
+  else netstat -tulnp 2>/dev/null | awk '$1 ~ /^(tcp|udp)/ {split($NF,p,"/"); print $1, $4, "((\""p[2]"\""}' ; fi; } | sort -u | while read -r proto addr procs; do
   proc=$(printf '%s' "$procs" | sed -n 's/.*(("\([^"]*\)".*/\1/p')
   sep; printf '{"proto":"%s","addr":"%s","proc":"%s"}' "$(esc "$proto")" "$(esc "$addr")" "$(esc "$proc")"
 done

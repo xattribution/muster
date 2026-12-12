@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -123,6 +124,10 @@ func TestConsoleTerminalSessions(t *testing.T) {
 	page("/assets/"+strconv.FormatInt(box.ID, 10), "Open terminal")
 	page("/console/box", `data-kind="terminal"`)
 	page("/settings", "No open sessions.")
+	page("/settings", "Sign in and set up")
+	a.st.ObserveDrift(box, []string{"port"}, []Drift{{"port", "tcp/22", "Listening on TCP 22"}})
+	a.st.ObserveDrift(box, []string{"port"}, []Drift{{"port", "tcp/22", "Listening on TCP 22"}, {"port", "tcp/9", "Listening on TCP 9"}})
+	page("/", "Copy for AI")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	dial := func(q string) *websocket.Conn {
@@ -273,5 +278,58 @@ func TestJoinScriptConsoleSetupParses(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Fatalf("join script lacks %q", want)
 		}
+	}
+}
+
+func TestConsolePollingTools(t *testing.T) {
+	a := testApp(t)
+	ca, _ := consoleCA(a.cfg.StateDir)
+	host, port, pin := fakeShellHost(t, ca.PublicKey(), "jared")
+	_, _ = a.st.saveConn(Conn{Kind: "ssh", Name: "box", Host: host, Port: port, Pin: pin, ConsoleUser: "jared"})
+	_, _ = a.st.ensureAsset("box", "linux", "Linux host", "", "")
+	ctx := context.Background()
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		out, err := a.callTool(ctx, name, Args(args), true)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var m map[string]any
+		raw, _ := json.Marshal(out)
+		_ = json.Unmarshal(raw, &m)
+		return m
+	}
+	if g := call("get_asset", map[string]any{"asset": "box"}); g["console"] != "terminal" {
+		t.Fatalf("get_asset console: %v", g["console"])
+	}
+	o := call("console_open", map[string]any{"asset": "box", "attach": true})
+	sess, view := o["session"].(string), o["viewer"].(string)
+	var screen strings.Builder
+	since := float64(-1)
+	readUntil := func(want string) {
+		t.Helper()
+		for i := 0; i < 20 && !strings.Contains(screen.String(), want); i++ {
+			r := call("console_read", map[string]any{"session": sess, "viewer": view, "since": since, "wait_ms": 2000})
+			if d, _ := r["data"].(string); d != "" {
+				b, _ := base64.StdEncoding.DecodeString(d)
+				screen.Write(b)
+			}
+			since = r["next"].(float64)
+			if r["role"] != "control" {
+				t.Fatalf("the app's window should control: %v", r)
+			}
+		}
+		if !strings.Contains(screen.String(), want) {
+			t.Fatalf("no %q in %q", want, screen.String())
+		}
+	}
+	readUntil("welcome")
+	call("console_write", map[string]any{"session": sess, "viewer": view, "text": "uptime\r"})
+	readUntil("echo:uptime")
+	call("console_write", map[string]any{"session": sess, "viewer": view, "cols": 90, "rows": 30})
+	readUntil("[resized]")
+	call("console_write", map[string]any{"session": sess, "viewer": view, "close": true})
+	if _, err := a.callTool(ctx, "console_read", Args{"session": sess, "viewer": view, "since": 0}, true); err == nil {
+		t.Fatal("a closed window can still read")
 	}
 }

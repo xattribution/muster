@@ -242,9 +242,19 @@ Muster is one self-contained app. Tailscale runs inside the Muster process throu
 - **Remote phone access** still goes through the device channel and the bridge (section 11). Tailscale is an extra way in for the web UI and for collectors; the app works with or without it.
 - Check the tsnet API against the version pinned in `go.mod` when building this; the names above match tsnet as of late 2026.
 
+## 5b2. Review decisions
+
+Each review item can be accepted (it joins the host's baseline), ignored (not approved, not worth acting on; it leaves the list and the asset page keeps it under Ignored with the note) or flagged (it stays at the top, marked, with a note). Every decision is kept with its note and time in `review_log`. Each item carries a plain-text account (what changed, when, the asset, its address, the socket and process for a port) to copy, and the same text wrapped in a question for an AI. Muster's own sockets (`muster`, `muster-tether`) are never drift: the bridge picks some ports at random.
+
 ## 5c. Joining a host
 
 Settings → Add a Linux host shows one line to run on the host: `curl -fsSk --pinnedpubkey sha256//<Muster's key> https://<muster>/join/<token> | sudo sh`. The pin makes the self-signed certificate safe to use (curl checks it even with `-k`). The script it serves (`join.go`) makes the restricted `muster` account, installs the report script, trusts the Console's certificate authority for the account that ran `sudo` (section 11b), and posts the host's name, SSH port, host key and that account back. Muster adds the host with its key already pinned and prints the first check. A token works on any number of hosts for 24 hours; `MUSTER_NAME`, `MUSTER_ADDR`, `MUSTER_TIER` and `MUSTER_CONSOLE_USER` override what the script finds, and `sudo sh -s -- --remove` undoes it. `muster join [tier]`, the `host_setup` and `new_join_command` tools give the same line.
+
+**Signing in instead** (`bootstrap.go`, the `add_host` tool, Settings → Add a host on the web and in the app): the owner gives a host name or IP, an administrator account and its password. Muster signs in once over SSH (on Windows without SSH, over WinRM on port 5985 with NTLM message encryption), runs the same setup the join command runs, signs out, and checks the host with its own key. On Linux the script goes to a private temporary file and runs under `sudo -S`, so the password only ever reaches sudo's prompt; on Windows it is copied in pieces (cmd.exe takes 8191 characters) and run in PowerShell. The password lives in memory for that call and is never stored or logged. `bootstrap_live_test.go` runs it against a real sshd.
+
+**Other Linux families.** The setup adds sudo and bash where the distribution leaves them out (Alpine), makes the account with `useradd` or BusyBox `adduser`, and gives it no password (`*`, not a locked `!`, which sshd without PAM refuses). The report reads pending updates from apt, dnf or yum (security from the advisories), zypper, apk or pacman, and falls back to `netstat` where `ss` is missing.
+
+**Windows** (`scripts/windows-setup.ps1`, `scripts/muster-report.ps1`): the setup turns on OpenSSH Server (part of Windows 10 1809, Server 2019 and later), adds a local `muster` account with a random password nobody knows, hidden from the sign-in screen, and gives it a `Match User muster` block whose `ForceCommand` runs the report and nothing else. The Console's CA is trusted for the administrator who set it up. The report covers the same fields as Linux: pending updates from the Windows Update Agent (definition updates left out), reboot markers, listeners with their processes, local accounts and administrators, load, memory, disks (mapped drives count as NAS links), failed automatic services, containers and sessions. The join command has a PowerShell form for an administrator prompt.
 
 ## 5d. Dependencies and impact
 
@@ -255,6 +265,8 @@ Muster links assets two ways. An asset's parent says where it runs: a VM on its 
 **Host networking.** The container runs with `network_mode: host` and the bridge on a fixed UDP port (`MUSTER_TETHER_PORT`, 39418). Behind Docker's bridge network the bridge only knew its 172.17 address, so no phone could reach it directly and every request took the relay (measured from a PC on the LAN: 140 ms a request through the US-West relay against 1 ms to the home address). With host networking the same test is 1 to 2 ms on the LAN, and about 73 ms from a VPS on the mainland, the same as an SSH tunnel to the home address over that path. `live_test.go` holds the measurement; run it with a throwaway device from `muster device add`.
 
 ## 11b. Console (milestone 5)
+
+**In the app** the terminal runs over the device channel: `console_open` with `attach` adds a polling window that takes control, `console_read` long-polls for output by offset, and `console_write` sends keys and sizes. Agents can drive a terminal the same way. The app draws it with xterm.js in a WebView, with a key bar for Esc, Tab, Ctrl and arrows.
 
 **Built:** terminals for every host that ran the join command (`console.go`, `console_ca.go`), Proxmox VM and container screens through `vncproxy` (`console_pve.go`, the token needs `VM.Console`), the pane on each asset page with Control and View only, pop-out and full screen, one shell shared by every window with control passed between them, the idle warning and limits below, Settings → Console with open sessions and history, `muster console <asset>`, and the `console_open`, `console_sessions`, `console_snapshot` and `console_end` tools. The browser side is xterm.js and noVNC, vendored in `web/static/vendor`. **Next:** desktops on Linux hosts, the Console in the app over the device channel, clipboard and file drop, recording.
 

@@ -64,6 +64,8 @@ type viewer struct {
 	client string
 	since  int64
 	gone   chan struct{}
+	poll   bool      // a window that reads by polling (the app, agents), not a websocket
+	seen   time.Time // its last poll
 }
 
 type consoleSession struct {
@@ -82,6 +84,9 @@ type consoleSession struct {
 	viewers    map[*viewer]bool
 	controller *viewer
 	scroll     []byte
+	total      int64         // bytes of output so far; scroll holds the last len(scroll) of them
+	changed    chan struct{} // closed and replaced on new output, for polling windows
+	polls      map[string]*viewer
 	stdin      io.Writer
 	resize     func(cols, rows int)
 	closer     func()
@@ -185,6 +190,11 @@ func (s *consoleSession) watch() {
 		case <-t.C:
 		}
 		s.mu.Lock()
+		for _, p := range s.polls {
+			if time.Since(p.seen) > 45*time.Second {
+				s.dropLocked(p)
+			}
+		}
 		idle := time.Since(s.lastInput)
 		warn := idle >= s.m.timing.idleWarn && !s.warned
 		if warn {
@@ -209,6 +219,11 @@ func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 // output records terminal output and sends it to every window.
 func (s *consoleSession) output(b []byte) {
 	s.mu.Lock()
+	s.total += int64(len(b))
+	if s.changed != nil {
+		close(s.changed)
+	}
+	s.changed = make(chan struct{})
 	s.scroll = append(s.scroll, b...)
 	if len(s.scroll) > consoleScroll {
 		s.scroll = append([]byte(nil), s.scroll[len(s.scroll)-consoleScroll*3/4:]...)
@@ -221,6 +236,9 @@ func (s *consoleSession) broadcast(text bool, b []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for v := range s.viewers {
+		if v.poll {
+			continue
+		}
 		select {
 		case v.out <- consoleMsg{text: text, data: append([]byte(nil), b...)}:
 		default:
@@ -239,6 +257,9 @@ func (s *consoleSession) roleOf(v *viewer) string {
 
 func (s *consoleSession) announceLocked() {
 	for v := range s.viewers {
+		if v.poll {
+			continue
+		}
 		msg := mustJSON(map[string]any{"t": "role", "role": s.roleOf(v), "viewers": len(s.viewers)})
 		select {
 		case v.out <- consoleMsg{text: true, data: msg}:
@@ -256,7 +277,7 @@ func (s *consoleSession) attach(v *viewer, wantControl bool) {
 		s.grace.Stop()
 		s.grace = nil
 	}
-	if len(s.scroll) > 0 {
+	if len(s.scroll) > 0 && !v.poll {
 		v.out <- consoleMsg{data: append([]byte(nil), s.scroll...)}
 	}
 	s.viewers[v] = true
@@ -272,6 +293,11 @@ func (s *consoleSession) dropLocked(v *viewer) {
 	}
 	delete(s.viewers, v)
 	close(v.gone)
+	for id, p := range s.polls {
+		if p == v {
+			delete(s.polls, id)
+		}
+	}
 	if s.controller == v {
 		s.controller = nil
 	}
@@ -590,4 +616,78 @@ func (s *consoleSession) snapshotText(lines int) string {
 		all = all[len(all)-lines:]
 	}
 	return strings.Join(all, "\n")
+}
+
+// ---- polling windows: the app and agents, through the tool catalog ----
+
+// attachPoll adds a polling window that takes control, and returns its id.
+func (s *consoleSession) attachPoll(client string) string {
+	v := &viewer{out: make(chan consoleMsg, 1), client: client, since: now(), gone: make(chan struct{}), poll: true, seen: time.Now()}
+	id := newSessionID()
+	s.attach(v, true)
+	s.mu.Lock()
+	if s.polls == nil {
+		s.polls = map[string]*viewer{}
+	}
+	s.polls[id] = v
+	s.controller = v
+	s.lastInput = time.Now()
+	s.announceLocked()
+	s.mu.Unlock()
+	return id
+}
+
+func (s *consoleSession) pollViewer(id string) *viewer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.polls[id]
+	if v != nil {
+		v.seen = time.Now()
+	}
+	return v
+}
+
+// ConsoleRead is a polling window's view of new output.
+type ConsoleRead struct {
+	Data   []byte `json:"data"` // base64 in JSON
+	Next   int64  `json:"next"` // pass as since next time
+	Reset  bool   `json:"reset,omitempty"`
+	Role   string `json:"role"`
+	Closed bool   `json:"closed,omitempty"`
+	Why    string `json:"why,omitempty"`
+}
+
+// read returns output after since, waiting up to wait for some to arrive.
+func (s *consoleSession) read(ctx context.Context, v *viewer, since int64, wait time.Duration) ConsoleRead {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	for {
+		s.mu.Lock()
+		total, scroll, changed, role := s.total, s.scroll, s.changed, s.roleOf(v)
+		start := total - int64(len(scroll))
+		if since < 0 || since < start || since > total {
+			out := ConsoleRead{Data: append([]byte(nil), scroll...), Next: total, Reset: true, Role: role}
+			s.mu.Unlock()
+			return out
+		}
+		if since < total {
+			out := ConsoleRead{Data: append([]byte(nil), scroll[since-start:]...), Next: total, Role: role}
+			s.mu.Unlock()
+			return out
+		}
+		if changed == nil {
+			changed = make(chan struct{})
+			s.changed = changed
+		}
+		s.mu.Unlock()
+		select {
+		case <-changed:
+		case <-s.done:
+			return ConsoleRead{Next: total, Role: role, Closed: true, Why: "The session ended."}
+		case <-deadline.C:
+			return ConsoleRead{Next: total, Role: role}
+		case <-ctx.Done():
+			return ConsoleRead{Next: total, Role: role}
+		}
+	}
 }

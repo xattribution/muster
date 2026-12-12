@@ -85,7 +85,7 @@ object MusterTls {
             .sslSocketFactory(ctx.socketFactory, tm)
             .hostnameVerifier { host, session -> OkHostnameVerifier.verify(host, session) || pinned(session) }
             .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.MINUTES)
+            .readTimeout(9, TimeUnit.MINUTES) // adding a Windows host can take minutes
             .writeTimeout(5, TimeUnit.MINUTES)
             .build()
     }

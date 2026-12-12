@@ -23,7 +23,7 @@ import (
 
 const consoleCertLife = 5 * time.Minute
 
-var consoleAccount = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
+var consoleAccount = regexp.MustCompile(`(?i)^[a-z_][a-z0-9_.-]{0,31}$`) // Windows account names keep their case
 
 func consoleCA(stateDir string) (ssh.Signer, error) {
 	path := filepath.Join(stateDir, "ssh_ca_ed25519")

@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import io.github.xattribution.muster.graph
 import io.github.xattribution.muster.ui.assets.AssetsScreen
+import io.github.xattribution.muster.ui.console.ConsoleScreen
 import io.github.xattribution.muster.ui.glance.GlanceScreen
 import io.github.xattribution.muster.ui.home.HomeScreen
 import io.github.xattribution.muster.ui.pair.PairScreen
@@ -52,6 +53,7 @@ fun MusterUi(pairLink: String?, onLinkUsed: () -> Unit) {
         PairScreen(initialLink = pairLink, onLinkUsed = onLinkUsed)
         return
     }
+    val consoleAsset by g.console.collectAsState()
     var dest by rememberSaveable { mutableStateOf(Dest.HOME) }
     var openAsset by rememberSaveable { mutableStateOf<String?>(null) }
     val review = rememberLoad("review-count", everyMs = 120_000) { it.review().size }
@@ -63,6 +65,7 @@ fun MusterUi(pairLink: String?, onLinkUsed: () -> Unit) {
         navigationDrawerItemColors = NavigationSuiteDefaults.itemColors().navigationDrawerItemColors,
     )
     val toAsset: (String) -> Unit = { openAsset = it; dest = Dest.ASSETS }
+    Box(Modifier.fillMaxSize()) {
     NavigationSuiteScaffold(
         containerColor = t.page,
         navigationSuiteColors = NavigationSuiteDefaults.colors(navigationBarContainerColor = t.pane, navigationRailContainerColor = t.page),
@@ -88,5 +91,8 @@ fun MusterUi(pairLink: String?, onLinkUsed: () -> Unit) {
                 Dest.SETTINGS -> SettingsScreen()
             }
         }
+    }
+    // the terminal covers everything; the screens under it keep their place
+    consoleAsset?.let { ConsoleScreen(it, onClose = { g.console.value = null }) }
     }
 }

@@ -20,12 +20,29 @@
 
 <div class="row">
 <section class="col-main">
-<h2 class="sec" id="hosts">Add a Linux host</h2>
+<h2 class="sec" id="hosts">Add a host</h2>
 <div class="pane pad" style="display: flex; flex-direction: column; gap: 16px">
+<form method="post" action="/settings/hosts/signin" style="display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 12px; flex-wrap: wrap">
+<label class="field grow">Host name or IP<input name="address" required placeholder="192.168.5.50" autocomplete="off"></label>
+<label class="field" style="width: 100px">SSH port<input name="port" type="number" value="22"></label>
+<label class="field">Tier<select name="tier">{{range $d.Tiers}}<option value="{{.}}" {{if eq . "internal"}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select></label>
+</div>
+<div style="display: flex; gap: 12px; flex-wrap: wrap">
+<label class="field grow">Administrator<input name="user" required autocomplete="off" placeholder="jared"></label>
+<label class="field grow">Password<input name="password" type="password" required autocomplete="off"></label>
+<label class="field grow">Name in Muster<input name="name" placeholder="its own name"></label>
+</div>
+<div style="display: flex; gap: 8px; align-items: center"><button class="btn pri" type="submit">Sign in and set up</button><button class="btn info" type="button" aria-label="About signing in" title="Muster signs in once with these, over SSH (or WinRM for Windows without SSH), sets up its own restricted muster account and the Console for this administrator, signs out, and from then on uses its own key. The password isn't stored. Linux needs sudo; Windows needs a local administrator.">i</button></div>
+</form>
 {{if $d.Join}}<div style="display: flex; flex-direction: column; gap: 8px">
+<div class="small faint">Or run this on the host. Linux:</div>
 <pre class="code" id="join">{{$d.Join}}</pre>
+<div class="small faint">Windows, in an administrator PowerShell:</div>
+<pre class="code" id="joinwin">{{$d.JoinWindows}}</pre>
 <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-<button class="btn pri" type="button" data-copy="join">Copy command</button>
+<button class="btn" type="button" data-copy="join">Copy Linux</button>
+<button class="btn" type="button" data-copy="joinwin">Copy Windows</button>
 <span class="small faint grow">Adds as {{index $d.Labels $d.JoinTier}}, works on any number of hosts until {{clock $d.JoinExpires}}</span>
 <form method="post" action="/settings/join" style="display: flex; gap: 8px"><select name="tier" aria-label="Tier for new hosts">{{range $d.Tiers}}<option value="{{.}}" {{if eq . $d.JoinTier}}selected{{end}}>{{index $d.Labels .}}</option>{{end}}</select><button class="btn" type="submit">New command</button></form>
 </div>

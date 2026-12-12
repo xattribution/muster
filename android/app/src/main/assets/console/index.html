@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="stylesheet" href="xterm.css">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; }
+#t { position: absolute; inset: 0; padding: 6px 4px 4px 8px; }
+</style>
+</head>
+<body>
+<div id="t"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+// The app's terminal: xterm draws, the app carries bytes to and from Muster.
+const q = new URLSearchParams(location.search);
+document.body.style.background = '#' + q.get('bg');
+const term = new Terminal({
+  fontSize: Number(q.get('fs')) || 13, cursorBlink: true, scrollback: 3000,
+  fontFamily: 'monospace',
+  theme: { background: '#' + q.get('bg'), foreground: '#' + q.get('fg'), cursor: '#' + q.get('fg'), selectionBackground: '#' + q.get('sel') },
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(document.getElementById('t'));
+let ctrl = false;
+const enc = new TextEncoder();
+const b64 = (s) => { let x = ''; for (const c of enc.encode(s)) x += String.fromCharCode(c); return btoa(x); };
+term.onData((d) => {
+  if (ctrl && d.length === 1) {
+    const c = d.toUpperCase().charCodeAt(0);
+    if (c >= 64 && c < 96) d = String.fromCharCode(c - 64);
+    ctrl = false;
+    Muster.ctrlUsed();
+  }
+  Muster.input(b64(d));
+});
+function w(s) { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); term.write(u); }
+function reset() { term.reset(); }
+function key(s) { Muster.input(b64(s)); term.focus(); }
+function setCtrl(on) { ctrl = on; term.focus(); }
+let last = '';
+function sized() { fit.fit(); const k = term.cols + 'x' + term.rows; if (k !== last) { last = k; Muster.resize(term.cols, term.rows); } }
+new ResizeObserver(sized).observe(document.body);
+sized();
+term.focus();
+</script>
+</body>
+</html>

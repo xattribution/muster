@@ -104,10 +104,21 @@
 <div class="pane">
 {{if not $d.Review}}<div class="empty">Nothing new since each host's baseline.</div>{{end}}
 {{range $d.Review}}
-<div class="line">
-<div class="grow"><div>{{.Title}}</div><div class="small faint">{{.Asset}}, {{clock .Seen}}</div></div>
-<form method="post" action="/review/{{.ID}}/accept"><button class="btn" type="submit">Add to baseline</button></form>
+<details class="line rv">
+<summary><div class="grow"><div>{{if .Flagged}}<span class="k k-over">Flagged</span> {{end}}{{.Title}}</div><div class="small faint">{{.Asset}}, {{clock .Seen}}{{if .Note}}. {{.Note}}{{end}}</div></div></summary>
+<form method="post" action="/review/{{.ID}}/decide" class="rv-do">
+<pre class="code small" id="rv-{{.ID}}">{{.Detail}}</pre>
+<input type="hidden" id="rv-ai-{{.ID}}" value="{{.Prompt}}">
+<input name="note" maxlength="500" placeholder="Note, kept with the decision" aria-label="Note" value="{{.Note}}">
+<div class="rv-btns">
+<button class="btn pri" name="decision" value="accept">Accept</button>
+<button class="btn" name="decision" value="ignore">Ignore</button>
+{{if .Flagged}}<button class="btn" name="decision" value="unflag">Unflag</button>{{else}}<button class="btn" name="decision" value="flag">Flag</button>{{end}}
+<button class="btn" type="button" data-copy="rv-{{.ID}}">Copy details</button>
+<button class="btn" type="button" data-copy-value="rv-ai-{{.ID}}">Copy for AI</button>
 </div>
+</form>
+</details>
 {{end}}
 </div>
 </section>

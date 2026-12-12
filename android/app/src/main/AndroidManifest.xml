@@ -25,11 +25,12 @@
         android:theme="@style/Theme.Muster"
         tools:targetApi="36">
 
-        <!-- configChanges: folding and unfolding resizes the window; Compose relayouts
-             without recreating the activity, so nothing on screen is lost -->
+        <!-- folding and unfolding recreates the activity, so the whole layout (bottom bar
+             and one pane on the cover screen, rail and list-detail unfolded) is worked out
+             again from the new window; where you were is saved and comes back -->
         <activity
             android:name=".ui.MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode"
+            android:configChanges="keyboardHidden|uiMode"
             android:exported="true"
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize">

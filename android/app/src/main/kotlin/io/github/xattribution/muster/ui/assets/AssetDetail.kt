@@ -88,6 +88,15 @@ fun AssetDetailPane(name: String, showBack: Boolean, onBack: () -> Unit, onChang
                 return@Page
             }
             item(key = "state") { Header(d) }
+            if (d.console == "terminal") item(key = "console") {
+                val g = LocalContext.current.graph
+                Section {
+                    SectionRow(first = true, onClick = { g.console.value = name }) {
+                        TwoLine("Terminal", "Opens a shell on $name with a five-minute certificate")
+                        Pill("Open") { g.console.value = name }
+                    }
+                }
+            }
             item(key = "f-title") { SectionTitle("Findings") }
             item(key = "findings") {
                 Section {

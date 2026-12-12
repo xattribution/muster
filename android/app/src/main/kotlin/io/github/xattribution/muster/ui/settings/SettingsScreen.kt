@@ -44,6 +44,16 @@ import io.github.xattribution.muster.data.TetherState
 import io.github.xattribution.muster.data.Updater
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,6 +78,7 @@ fun SettingsScreen() {
     }
     var error by remember { mutableStateOf<String?>(null) }
     var unpairing by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
     val load = rememberLoad("settings") { it.connections() }
     Page("Settings", load.refreshing, load::refresh, error = error) {
         item(key = "c-title") { SectionTitle("Connections") }
@@ -81,6 +92,14 @@ fun SettingsScreen() {
                         TwoLine(c.name, if (c.lastError.isNotBlank()) c.lastError else "${c.target}, checked ${ago(c.lastRun)}", if (c.lastError.isNotBlank()) tokens.bad else null)
                         Pill("Run") { scope.launch { change(conn, { error = it }, { it.runConnection(c.name) }, load::refresh) } }
                     }
+                }
+            }
+        }
+        item(key = "add-host") {
+            Section {
+                SectionRow(first = true, onClick = { adding = true }) {
+                    TwoLine("Add a host", "Sign in once with an administrator; Muster sets itself up on Linux or Windows")
+                    Pill("Add") { adding = true }
                 }
             }
         }
@@ -145,6 +164,7 @@ fun SettingsScreen() {
             }
         }
     }
+    if (adding) AddHostSheet(onDismiss = { adding = false; load.refresh() })
     if (unpairing) {
         ModalBottomSheet(onDismissRequest = { unpairing = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), shape = SheetShape, containerColor = tokens.pane) {
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -153,6 +173,59 @@ fun SettingsScreen() {
                 SheetButtons("Remove", enabled = true, onCancel = { unpairing = false }, destructive = true) {
                     unpairing = false
                     scope.launch { conn.unpair() }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddHostSheet(onDismiss: () -> Unit) {
+    val conn = LocalContext.current.graph.connection
+    val scope = rememberCoroutineScope()
+    var address by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("22") }
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var tier by remember { mutableStateOf("internal") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), shape = SheetShape, containerColor = tokens.pane) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Add a host", style = MaterialTheme.typography.headlineSmall)
+            OutlinedTextField(address, { address = it.trim() }, label = { Text("Host name or IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(user, { user = it.trim() }, label = { Text("Administrator") }, singleLine = true, modifier = Modifier.weight(1f),
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+                OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, label = { Text("SSH port") }, singleLine = true, modifier = Modifier.width(110.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            }
+            OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+            OutlinedTextField(name, { name = it.trim() }, label = { Text("Name in Muster (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Segmented(listOf("internet", "core", "internal"), tier, { mapOf("internet" to "Internet", "core" to "Core", "internal" to "Internal")[it]!! }) { tier = it }
+            result?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (failed) tokens.bad else tokens.ink2) }
+            if (busy) Text("Signing in and setting up. Windows can take a few minutes.", style = MaterialTheme.typography.bodySmall, color = tokens.ink3)
+            SheetButtons(if (busy) "Working" else "Add", enabled = !busy && address.isNotBlank() && user.isNotBlank() && password.isNotEmpty(), onCancel = { if (!busy) onDismiss() }) {
+                busy = true
+                result = null
+                scope.launch {
+                    try {
+                        val r = conn.use { it.addHost(address, port.toIntOrNull() ?: 22, user, password, name, tier) }
+                        failed = !r.checked
+                        result = (r.steps + listOfNotNull(r.check)).joinToString("\n")
+                        password = ""
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        failed = true
+                        result = io.github.xattribution.muster.ui.common.friendly(e)
+                    } finally {
+                        busy = false
+                    }
                 }
             }
         }

@@ -201,6 +201,12 @@
 <div class="pane">{{range $d.Needs}}<a class="line" href="/assets/{{.ID}}" style="text-decoration: none"><span class="grow"><span class="b">{{.Name}}</span> <span class="small faint">{{.Why}}{{if .Detail}}, {{.Detail}}{{end}}</span></span></a>{{end}}</div>
 </section>
 {{end}}
+{{if $d.Ignored}}
+<section>
+<h2 class="sec">Ignored on review</h2>
+<div class="pane">{{range $d.Ignored}}<div class="line"><div class="grow"><div>{{.Title}}</div><div class="small faint">{{clock .At}}{{if .Note}}. {{.Note}}{{end}}</div></div></div>{{end}}</div>
+</section>
+{{end}}
 <section>
 <h2 class="sec">History</h2>
 <div class="pane">

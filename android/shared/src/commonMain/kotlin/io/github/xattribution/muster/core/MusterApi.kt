@@ -133,6 +133,8 @@ data class AssetDetail(
     @SerialName("open_findings") val openFindings: List<Finding> = emptyList(),
     @SerialName("recently_closed") val recentlyClosed: List<Finding> = emptyList(),
     val facts: Map<String, FactEnvelope> = emptyMap(),
+    /** "terminal" for a host the Console reaches, "desktop" for a Proxmox screen, else "". */
+    val console: String = "",
 ) {
     val host: HostFacts? get() = fact("ssh", HostFacts.serializer())
     val guest: GuestFacts? get() = fact("proxmox", GuestFacts.serializer())
@@ -174,7 +176,35 @@ data class Glance(
 )
 
 @Serializable
-data class ReviewItem(val id: Long, val asset: String, val kind: String = "", val key: String = "", val title: String = "", val seen: String = "")
+data class ReviewItem(
+    val id: Long,
+    val asset: String,
+    val kind: String = "",
+    val key: String = "",
+    val title: String = "",
+    val seen: String = "",
+    val flagged: Boolean = false,
+    val note: String = "",
+    val detail: String = "",
+    @SerialName("ai_prompt") val aiPrompt: String = "",
+)
+
+@Serializable
+data class HostAdded(
+    val name: String = "",
+    val system: String = "",
+    val via: String = "",
+    @SerialName("console_account") val console: String = "",
+    val checked: Boolean = false,
+    val check: String = "",
+    val steps: List<String> = emptyList(),
+)
+
+@Serializable
+data class ConsoleOpened(val session: String = "", val viewer: String = "", val kind: String = "", val account: String = "", val url: String = "")
+
+@Serializable
+data class ConsoleChunk(val data: String? = null, val next: Long = 0, val reset: Boolean = false, val role: String = "", val closed: Boolean = false, val why: String = "")
 
 @Serializable
 data class ConnectionView(
@@ -212,6 +242,20 @@ class MusterApi(val channel: MusterChannel) {
     suspend fun acceptReview(id: Long) = change("accept_review", buildJsonObject { put("id", id) })
     suspend fun runConnection(name: String) = change("run_connection", buildJsonObject { put("name", name) })
     suspend fun takeMuster() = change("take_muster", buildJsonObject {})
+    suspend fun decideReview(id: Long, decision: String, note: String) = change("decide_review", buildJsonObject { put("id", id); put("decision", decision); put("note", note) })
+    suspend fun addHost(address: String, port: Int, user: String, password: String, name: String, tier: String): HostAdded =
+        send("/api/v1/add_host", buildJsonObject { put("address", address); put("port", port); put("user", user); put("password", password); put("name", name); put("tier", tier) }, HostAdded.serializer())
+
+    suspend fun consoleOpen(asset: String): ConsoleOpened = send("/api/v1/console_open", buildJsonObject { put("asset", asset); put("attach", true) }, ConsoleOpened.serializer())
+    suspend fun consoleRead(session: String, viewer: String, since: Long): ConsoleChunk =
+        send("/api/v1/console_read", buildJsonObject { put("session", session); put("viewer", viewer); put("since", since); put("wait_ms", 20000) }, ConsoleChunk.serializer())
+    suspend fun consoleWrite(session: String, viewer: String, data: String) =
+        change("console_write", buildJsonObject { put("session", session); put("viewer", viewer); put("data", data) })
+    suspend fun consoleResize(session: String, viewer: String, cols: Int, rows: Int) =
+        change("console_write", buildJsonObject { put("session", session); put("viewer", viewer); put("cols", cols); put("rows", rows) })
+    suspend fun consoleDetach(session: String, viewer: String) =
+        change("console_write", buildJsonObject { put("session", session); put("viewer", viewer); put("close", true) })
+    suspend fun consoleEnd(session: String) = change("console_end", buildJsonObject { put("session", session) })
 
     suspend fun me(): ServerInfo = get("/api/device/me", ServerInfo.serializer())
     suspend fun unpair() { send("/api/device/unpair", null, MapSerializer(String.serializer(), JsonElement.serializer())) }

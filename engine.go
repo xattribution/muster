@@ -494,16 +494,18 @@ func (s *Store) ObserveDrift(asset Asset, kinds []string, items []Drift) {
 }
 
 type ReviewItem struct {
-	ID    int64
-	Asset string
-	Kind  string
-	Key   string
-	Title string
-	Seen  int64
+	ID      int64
+	Asset   string
+	Kind    string
+	Key     string
+	Title   string
+	Seen    int64
+	Flagged bool
+	Note    string
 }
 
 func (s *Store) reviewItems() []ReviewItem {
-	rows, err := s.db.Query(`SELECT r.id, a.name, r.kind, r.key, r.title, r.seen FROM review r JOIN assets a ON a.id=r.asset_id ORDER BY r.seen DESC`)
+	rows, err := s.db.Query(`SELECT r.id, a.name, r.kind, r.key, r.title, r.seen, r.flagged, r.note FROM review r JOIN assets a ON a.id=r.asset_id ORDER BY r.flagged DESC, r.seen DESC`)
 	if err != nil {
 		return nil
 	}
@@ -511,20 +513,11 @@ func (s *Store) reviewItems() []ReviewItem {
 	var out []ReviewItem
 	for rows.Next() {
 		var r ReviewItem
-		if rows.Scan(&r.ID, &r.Asset, &r.Kind, &r.Key, &r.Title, &r.Seen) == nil {
+		if rows.Scan(&r.ID, &r.Asset, &r.Kind, &r.Key, &r.Title, &r.Seen, &r.Flagged, &r.Note) == nil {
 			out = append(out, r)
 		}
 	}
 	return out
-}
-
-// acceptReview moves a review item into the baseline.
-func (s *Store) acceptReview(id int64) error {
-	_, err := s.exec(`INSERT OR IGNORE INTO baseline(asset_id, kind, key) SELECT asset_id, kind, key FROM review WHERE id=?`, id)
-	if err == nil {
-		_, err = s.exec(`DELETE FROM review WHERE id=?`, id)
-	}
-	return err
 }
 
 // span writes a duration the way the UI shows it: 45 min, 61 h, 4 d.

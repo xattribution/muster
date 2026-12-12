@@ -139,6 +139,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /assets/{id}", a.requireUser(a.assetPost))
 	mux.HandleFunc("POST /findings/{id}/risk", a.requireUser(a.riskPost))
 	mux.HandleFunc("POST /review/{id}/accept", a.requireUser(a.reviewAccept))
+	mux.HandleFunc("POST /review/{id}/decide", a.requireUser(a.reviewDecide))
 	mux.HandleFunc("GET /policy", a.requireUser(a.policyPage))
 	mux.HandleFunc("POST /policy", a.requireUser(a.policyPost))
 	mux.HandleFunc("GET /settings", a.requireUser(a.settingsPage))
@@ -153,7 +154,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /console/screen/ws/{id}", a.requireUser(a.screenWS))
 	mux.HandleFunc("GET /join/{token}", a.joinScript)
 	mux.HandleFunc("POST /join/{token}", a.joinEnroll)
+	mux.HandleFunc("GET /join/{token}/windows", a.joinWindows)
 	mux.HandleFunc("POST /settings/join", a.requireUser(a.joinNew))
+	mux.HandleFunc("POST /settings/hosts/signin", a.requireUser(a.hostSignin))
 	mux.HandleFunc("POST /settings/tokens/{id}/revoke", a.requireUser(a.tokenRevoke))
 	mux.HandleFunc("GET /api/v1", a.apiIndex)
 	mux.HandleFunc("GET /api/v1/{tool}", a.apiTool)
@@ -314,7 +317,7 @@ type Overview struct {
 	Board      []BoardTier
 	Columns    []string
 	DueNext    []DueRow
-	Review     []ReviewItem
+	Review     []ReviewRow
 	Conns      int
 	LastRun    int64
 	Errors     int
@@ -375,7 +378,10 @@ func (a *App) overview(w http.ResponseWriter, r *http.Request) {
 	if len(ov.DueNext) > 8 {
 		ov.DueNext = ov.DueNext[:8]
 	}
-	ov.Review = a.st.reviewItems()
+	for _, r := range a.st.reviewItems() {
+		d := a.st.reviewDetail(r)
+		ov.Review = append(ov.Review, ReviewRow{ReviewItem: r, Detail: d, Prompt: reviewPrompt(d)})
+	}
 	for _, c := range a.st.conns() {
 		ov.Conns++
 		if c.LastErr != "" {
@@ -608,7 +614,8 @@ type AssetView struct {
 	Stack      *StackFacts
 	Impact     []ImpactRow
 	Needs      []ImpactRow // what this asset depends on
-	Console    string      // terminal, desktop or ""
+	Ignored    []Ignored
+	Console    string // terminal, desktop or ""
 	ConsoleWhy string
 }
 
@@ -687,6 +694,7 @@ func (a *App) assetPage(w http.ResponseWriter, r *http.Request) {
 		v.Stack = &sf
 	}
 	v.Impact = a.impactRows(a.st.impact(as.Name), 0, nil)
+	v.Ignored = a.st.ignoredFor(as.ID)
 	v.Console = a.consoleKind(as)
 	if v.Console == "" {
 		v.ConsoleWhy = a.consoleWhy(as)
@@ -763,6 +771,21 @@ func (a *App) riskPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	back(w, r, to, "ok", "Risk accepted.")
+}
+
+// ReviewRow is a review item with the text its Copy buttons copy.
+type ReviewRow struct {
+	ReviewItem
+	Detail, Prompt string
+}
+
+func (a *App) reviewDecide(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err := a.st.decideReview(id, r.FormValue("decision"), r.FormValue("note")); err != nil {
+		http.Redirect(w, r, "/?err="+url.QueryEscape(err.Error())+"#review", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/#review", http.StatusSeeOther)
 }
 
 func (a *App) reviewAccept(w http.ResponseWriter, r *http.Request) {
@@ -847,6 +870,7 @@ type SettingsView struct {
 	App         AppRelease
 	HasApp      bool
 	Join        string
+	JoinWindows string
 	JoinTier    string
 	JoinExpires int64
 	Tiers       []string
@@ -871,7 +895,7 @@ func (a *App) renderSettingsWith(w http.ResponseWriter, r *http.Request, newToke
 	v.App, _, v.HasApp = latestApp(a.cfg)
 	v.Sessions, v.History = a.console.list(), a.st.consoleHistory(12)
 	if j, err := a.st.currentJoin(false, ""); err == nil {
-		v.Join, v.JoinTier, v.JoinExpires = a.joinCommand(r, j), j.Tier, j.Expires
+		v.Join, v.JoinWindows, v.JoinTier, v.JoinExpires = a.joinCommand(r, j), a.joinCommandWindows(r, j), j.Tier, j.Expires
 	}
 	a.render(w, r, "settings", "settings", v)
 }
@@ -1153,4 +1177,20 @@ func (a *App) joinNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/settings#hosts", http.StatusSeeOther)
+}
+
+func (a *App) hostSignin(w http.ResponseWriter, r *http.Request) {
+	port, _ := strconv.Atoi(r.FormValue("port"))
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Minute)
+	defer cancel()
+	res, err := a.bootstrapHost(ctx, HostLogin{Address: r.FormValue("address"), Port: port, User: r.FormValue("user"), Password: r.FormValue("password"), Name: r.FormValue("name"), Tier: r.FormValue("tier")})
+	if err != nil {
+		http.Redirect(w, r, "/settings?err="+url.QueryEscape(err.Error())+"#hosts", http.StatusSeeOther)
+		return
+	}
+	msg := res.Name + " added. " + res.Check + "."
+	if res.Console != "" {
+		msg += " Console on for " + res.Console + "."
+	}
+	http.Redirect(w, r, "/settings?ok="+url.QueryEscape(msg)+"#hosts", http.StatusSeeOther)
 }

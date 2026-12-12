@@ -86,7 +86,7 @@ func (s *Store) currentJoin(fresh bool, tier string) (joinToken, error) {
 // joinInfo is what agents and the CLI get: the command, its tier and expiry.
 func (a *App) joinInfo(j joinToken) map[string]any {
 	cmd := a.joinCommand(nil, j)
-	out := map[string]any{"command": cmd, "tier": j.Tier, "expires": ts(j.Expires), "remove": strings.Replace(cmd, "| sudo sh", "| sudo sh -s -- --remove", 1)}
+	out := map[string]any{"command": cmd, "windows": a.joinCommandWindows(nil, j), "tier": j.Tier, "expires": ts(j.Expires), "remove": strings.Replace(cmd, "| sudo sh", "| sudo sh -s -- --remove", 1)}
 	if cmd == "" {
 		out["note"] = "Muster doesn't know its own address; set MUSTER_LAN_URL or the address under Settings, Phones"
 	}
@@ -147,6 +147,43 @@ func (a *App) joinScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	fmt.Fprint(w, joinScriptText(a.lanURL(r), a.certs.spkiPin(), j.Token, j.Tier, pub, string(ssh.MarshalAuthorizedKey(ca.PublicKey()))))
+}
+
+// joinWindows serves the PowerShell version of the join script.
+func (a *App) joinWindows(w http.ResponseWriter, r *http.Request) {
+	j, ok := a.st.checkJoin(r.PathValue("token"))
+	if !ok || !a.logins.take("join:"+clientIP(r), 60, time.Minute) {
+		http.Error(w, "This join command has expired. Get a new one from Muster's Settings.", http.StatusNotFound)
+		return
+	}
+	signer, err := sshSigner(a.cfg.StateDir)
+	if err != nil {
+		http.Error(w, "Muster has no SSH key yet", http.StatusInternalServerError)
+		return
+	}
+	ca, err := consoleCA(a.cfg.StateDir)
+	if err != nil {
+		http.Error(w, "Muster has no Console key yet", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	fmt.Fprint(w, windowsSetup(string(ssh.MarshalAuthorizedKey(signer.PublicKey())), string(ssh.MarshalAuthorizedKey(ca.PublicKey())), "")+`
+# check in with Muster once sshd is back
+Start-Sleep 6
+$tier = if ($env:MUSTER_TIER) { $env:MUSTER_TIER } else { '`+j.Tier+`' }
+$name = if ($env:MUSTER_NAME) { $env:MUSTER_NAME } else { $env:COMPUTERNAME.ToLower() }
+curl.exe -fsS -k --pinnedpubkey '`+a.certs.spkiPin()+`' --max-time 90 --data-urlencode "name=$name" --data-urlencode "port=22" --data-urlencode "addr=$env:MUSTER_ADDR" --data-urlencode "tier=$tier" --data-urlencode "hostkey=$hostKey" --data-urlencode "console=$consoleUser" '`+a.lanURL(r)+`/join/`+j.Token+`'
+`)
+}
+
+// joinCommandWindows is the line to paste in an administrator PowerShell.
+func (a *App) joinCommandWindows(r *http.Request, j joinToken) string {
+	base, pin := a.lanURL(r), a.certs.spkiPin()
+	if base == "" || pin == "" {
+		return ""
+	}
+	return fmt.Sprintf(`curl.exe -fsSk --pinnedpubkey '%s' %s/join/%s/windows -o $env:TEMP\muster-join.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\muster-join.ps1`, pin, base, j.Token)
 }
 
 func joinScriptText(base, pin, token, tier, pub, caPub string) string {

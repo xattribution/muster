@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,8 @@ func (in Args) int(k string) int {
 	switch v := in[k].(type) {
 	case float64:
 		return int(v)
+	case int:
+		return v
 	case string:
 		var n int
 		fmt.Sscan(v, &n)
@@ -255,7 +258,7 @@ func init() {
 						o.State, o.Credit, o.Why, o.Points = ac.State, ac.Credit, ac.Why, round1(ac.Points)
 					}
 				}
-				out := map[string]any{"asset": o}
+				out := map[string]any{"asset": o, "console": a.consoleKind(as)}
 				open, closed := []findingOut{}, []findingOut{}
 				for _, f := range a.st.findings(`f.asset_id=?`, as.ID) {
 					if f.Closed == 0 {
@@ -340,7 +343,8 @@ func init() {
 			Run: func(_ context.Context, a *App, _ Args) (any, error) {
 				out := []map[string]any{}
 				for _, r := range a.st.reviewItems() {
-					out = append(out, map[string]any{"id": r.ID, "asset": r.Asset, "kind": r.Kind, "key": r.Key, "title": r.Title, "seen": ts(r.Seen)})
+					d := a.st.reviewDetail(r)
+					out = append(out, map[string]any{"id": r.ID, "asset": r.Asset, "kind": r.Kind, "key": r.Key, "title": r.Title, "seen": ts(r.Seen), "flagged": r.Flagged, "note": r.Note, "detail": d, "ai_prompt": reviewPrompt(d)})
 				}
 				return out, nil
 			}},
@@ -423,7 +427,7 @@ func init() {
 				return map[string]any{"asset": as.Name, "on": on.Name}, err
 			}},
 		{Name: "console_open", Write: true, Description: "Open a terminal on an asset (or join the one already open) and return the link for the owner to watch or take over in a browser. The terminal logs in with a five-minute certificate as the account set up by the join command. For Proxmox VMs and containers it returns the screen link instead.",
-			Params: []Param{sp("asset", "asset name", true)},
+			Params: []Param{sp("asset", "asset name", true), {"attach", "boolean", "also attach as a window that takes control and reads with console_read and types with console_write; returns its viewer id", false}},
 			Run: func(ctx context.Context, a *App, in Args) (any, error) {
 				as, err := a.assetNamed(in.str("asset"))
 				if err != nil {
@@ -438,7 +442,11 @@ func init() {
 							return nil, err
 						}
 					}
-					return map[string]any{"session": s.ID, "kind": "terminal", "url": base + "/console/" + url.PathEscape(as.Name) + "?session=" + s.ID, "note": "It closes after 15 minutes without input, or 60 seconds after the last window attached to it closes."}, nil
+					out := map[string]any{"session": s.ID, "kind": "terminal", "account": s.Account, "url": base + "/console/" + url.PathEscape(as.Name) + "?session=" + s.ID, "note": "It closes after 15 minutes without input, or 60 seconds after the last window attached to it closes."}
+					if b, _ := in.boolean("attach"); b {
+						out["viewer"] = s.attachPoll("the app or an agent")
+					}
+					return out, nil
 				case "desktop":
 					return map[string]any{"kind": "desktop", "url": base + "/console/" + url.PathEscape(as.Name)}, nil
 				}
@@ -465,6 +473,49 @@ func init() {
 				}
 				return nil, errors.New("no Linux host named " + in.str("asset"))
 			}},
+		{Name: "console_read", Write: true, Description: "New output of a terminal for a window attached with console_open attach=true: data (base64) after the since offset, waiting up to wait_ms (default 20000) for some to arrive. Pass next back as since. A since of -1, or one too old, returns the recent screen with reset=true.",
+			Params: []Param{sp("session", "session id", true), sp("viewer", "viewer id from console_open", true), ip("since", "offset from the last read's next, or -1", true), ip("wait_ms", "how long to wait for output, at most 25000", false)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				s, v, err := a.consoleViewer(in)
+				if err != nil {
+					return nil, err
+				}
+				wait := time.Duration(in.int("wait_ms")) * time.Millisecond
+				if wait <= 0 || wait > 25*time.Second {
+					wait = 20 * time.Second
+				}
+				return s.read(ctx, v, int64(in.int("since")), wait), nil
+			}},
+		{Name: "console_write", Write: true, Description: "Type into a terminal from a window attached with console_open attach=true: data is base64 bytes, or text is sent as is (add \\r for Enter). With cols and rows, resizes the terminal instead. Writing takes control back if another window had it.",
+			Params: []Param{sp("session", "session id", true), sp("viewer", "viewer id from console_open", true), sp("data", "base64 bytes to send", false), sp("text", "text to send", false), ip("cols", "new width", false), ip("rows", "new height", false), {"close", "boolean", "detach this window", false}},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				s, v, err := a.consoleViewer(in)
+				if err != nil {
+					return nil, err
+				}
+				if c, _ := in.boolean("close"); c {
+					s.detach(v)
+					return map[string]any{"closed": true}, nil
+				}
+				if cols, rows := in.int("cols"), in.int("rows"); cols > 0 && rows > 0 {
+					s.control(v, mustJSON(map[string]any{"t": "resize", "cols": cols, "rows": rows}))
+					return map[string]any{"resized": true}, nil
+				}
+				b := []byte(in.str("text"))
+				if d := in.str("data"); d != "" {
+					if b, err = base64.StdEncoding.DecodeString(d); err != nil {
+						return nil, bad("data isn't base64")
+					}
+				}
+				s.mu.Lock()
+				if s.controller != v {
+					s.controller = v
+					s.announceLocked()
+				}
+				s.mu.Unlock()
+				s.input(v, b)
+				return map[string]any{"sent": len(b)}, nil
+			}},
 		{Name: "console_end", Write: true, Description: "End an open Console session by its id (from console_sessions).",
 			Params: []Param{sp("session", "session id", true)},
 			Run: func(_ context.Context, a *App, in Args) (any, error) {
@@ -474,6 +525,17 @@ func init() {
 				}
 				s.end("Ended by an agent.")
 				return map[string]any{"ended": true}, nil
+			}},
+		{Name: "add_host", Write: true, Description: "Add a Linux or Windows host by signing in to it once with an administrator's credentials: Muster connects over SSH (or WinRM on Windows without SSH), sets up its restricted muster account (turning on OpenSSH Server on Windows), turns on the Console for that administrator, signs out and runs the first check with its own key. The password is used for that sign-in and sudo only and is never stored. Takes a minute or two on Windows.",
+			Params: []Param{sp("address", "host name or IP address", true), ip("port", "SSH port, default 22", false), sp("user", "an administrator account (sudo on Linux)", true), sp("password", "its password", true), sp("name", "name in Muster; default the host's own name", false), sp("tier", tierDesc, false)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
+				defer cancel()
+				res, err := a.bootstrapHost(ctx, HostLogin{Address: in.str("address"), Port: in.int("port"), User: in.str("user"), Password: in.str("password"), Name: in.str("name"), Tier: in.str("tier")})
+				if err != nil {
+					return nil, bad("%s", err.Error())
+				}
+				return res, nil
 			}},
 		{Name: "new_join_command", Write: true, Description: "Make a new one-line join command for adding Linux hosts (the old one stops working). It works on any number of hosts for 24 hours; run it on each host, and remove with the returned remove command.",
 			Params: []Param{sp("tier", tierDesc+" Default internal.", false)},
@@ -615,7 +677,16 @@ func init() {
 				}
 				return map[string]any{"finding_id": id, "accepted_until": ts(now() + int64(days)*86400)}, nil
 			}},
-		{Name: "accept_review", Write: true, Description: "Accept a review item into the host's baseline so it stops being listed.",
+		{Name: "decide_review", Write: true, Description: "Decide on a review item. accept: it is expected and joins the host's baseline. ignore: not approved, but not worth acting on; it leaves the list and stays on the asset page under Ignored with the note. flag: keep it at the top of the list, marked, with the note. unflag: take the mark off. Every decision is recorded with its note.",
+			Params: []Param{ip("id", "the review item's id", true), sp("decision", "accept, ignore, flag or unflag", true), sp("note", "why, kept with the decision", false)},
+			Run: func(_ context.Context, a *App, in Args) (any, error) {
+				id := int64(in.int("id"))
+				if err := a.st.decideReview(id, in.str("decision"), in.str("note")); err != nil {
+					return nil, bad("%s", err.Error())
+				}
+				return map[string]any{"id": id, "decision": in.str("decision")}, nil
+			}},
+		{Name: "accept_review", Write: true, Description: "Accept a review item into the host's baseline so it stops being listed (decide_review with accept).",
 			Params: []Param{ip("id", "the review item's id", true)},
 			Run: func(_ context.Context, a *App, in Args) (any, error) {
 				id := int64(in.int("id"))
@@ -632,6 +703,18 @@ func init() {
 			}},
 	}
 	sort.SliceStable(tools, func(i, j int) bool { return !tools[i].Write && tools[j].Write })
+}
+
+func (a *App) consoleViewer(in Args) (*consoleSession, *viewer, error) {
+	s := a.console.get(in.str("session"))
+	if s == nil {
+		return nil, nil, bad("that session has ended")
+	}
+	v := s.pollViewer(in.str("viewer"))
+	if v == nil {
+		return nil, nil, bad("that window is no longer attached; open the console again")
+	}
+	return s, v, nil
 }
 
 func round1(f float64) float64 { return float64(int64(f*10+0.5)) / 10 }

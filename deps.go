@@ -169,7 +169,7 @@ func mountServer(fs, source string) string {
 		if i := strings.LastIndex(source, ":/"); i > 0 {
 			return source[:i]
 		}
-	case fs == "cifs" || fs == "smb3" || fs == "smbfs":
+	case fs == "cifs" || fs == "smb" || fs == "smb3" || fs == "smbfs":
 		s := strings.TrimPrefix(strings.ReplaceAll(source, `\`, "/"), "//")
 		if i := strings.IndexByte(s, '/'); i > 0 {
 			return s[:i]

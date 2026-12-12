@@ -33,10 +33,8 @@ func TestServeForBrowser(t *testing.T) {
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	_, _ = c.Do(req)
 	box, _ := a.st.assetByName("box")
+	a.st.ObserveDrift(box, []string{"port"}, []Drift{{"port", "tcp/22", "Listening on TCP 22"}})
+	a.st.ObserveDrift(box, []string{"port"}, []Drift{{"port", "tcp/22", "Listening on TCP 22"}, {"port", "udp/6881", "Listening on UDP 6881 (qbittorrent)"}, {"port", "tcp/9000", "Listening on TCP 9000 (portainer)"}})
 	_ = os.WriteFile(out, []byte(srv.URL+" "+strconv.FormatInt(box.ID, 10)), 0o600)
 	time.Sleep(90 * time.Second)
 }
-
-
-
-

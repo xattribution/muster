@@ -268,15 +268,34 @@ func hostInstall(pub string) string {
 // the report script, through one sudoers line.
 func hostInstallBody(pub string) string {
 	opts := `command="sudo -n /usr/local/sbin/muster-report",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding`
-	return `id muster >/dev/null 2>&1 || useradd --system --create-home --shell /bin/sh muster
-install -d -m 700 -o muster -g muster ~muster/.ssh
-echo '` + opts + ` ` + strings.TrimSpace(pub) + `' > ~muster/.ssh/authorized_keys
-chown muster:muster ~muster/.ssh/authorized_keys && chmod 600 ~muster/.ssh/authorized_keys
+	return `# what the report needs, on distributions that leave it out (Alpine has neither sudo nor bash)
+if ! command -v sudo >/dev/null || ! command -v bash >/dev/null; then
+  if command -v apk >/dev/null; then apk add -q sudo bash
+  elif command -v dnf >/dev/null; then dnf -q -y install sudo bash
+  elif command -v yum >/dev/null; then yum -q -y install sudo bash
+  elif command -v zypper >/dev/null; then zypper -q -n install sudo bash
+  elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed sudo bash
+  elif command -v apt-get >/dev/null; then apt-get -qq install -y sudo bash
+  fi
+fi
+if ! id muster >/dev/null 2>&1; then
+  if command -v useradd >/dev/null; then useradd --system --create-home --shell /bin/sh muster
+  else adduser -S -D -h /home/muster -s /bin/sh muster; fi
+fi
+# no password at all ("*"), rather than a locked one ("!"), which sshd without PAM refuses
+usermod -p '*' muster 2>/dev/null || sed -i 's/^muster:!*:/muster:*:/' /etc/shadow
+MH=$(getent passwd muster | cut -d: -f6); [ -n "$MH" ] || MH=/home/muster
+install -d -m 700 -o muster "$MH/.ssh"
+echo '` + opts + ` ` + strings.TrimSpace(pub) + `' > "$MH/.ssh/authorized_keys"
+chown muster "$MH/.ssh/authorized_keys" && chmod 600 "$MH/.ssh/authorized_keys"
+install -d /usr/local/sbin
 cat > /usr/local/sbin/muster-report <<'MUSTER_REPORT'
 ` + strings.TrimRight(reportScript, "\n") + `
 MUSTER_REPORT
 chmod 755 /usr/local/sbin/muster-report
-echo 'muster ALL=(root) NOPASSWD: /usr/local/sbin/muster-report' > /etc/sudoers.d/muster && chmod 440 /etc/sudoers.d/muster`
+install -d -m 750 /etc/sudoers.d
+echo 'muster ALL=(root) NOPASSWD: /usr/local/sbin/muster-report' > /etc/sudoers.d/muster && chmod 440 /etc/sudoers.d/muster
+grep -qE '^[@#]includedir /etc/sudoers.d' /etc/sudoers 2>/dev/null || echo '@includedir /etc/sudoers.d' >> /etc/sudoers`
 }
 
 func collectSSH(ctx context.Context, a *App, c *Conn) error {
@@ -319,6 +338,9 @@ func collectSSH(ctx context.Context, a *App, c *Conn) error {
 
 var portRe = regexp.MustCompile(`:(\d+)$`)
 
+// ownProcess names Muster's own processes, whose sockets are never drift.
+var ownProcess = map[string]bool{"muster": true, "muster-tether": true}
+
 // applyReport turns a host report into an asset, findings, drift and facts.
 func (a *App) applyReport(c *Conn, r Report) error {
 	if r.V != 1 {
@@ -327,6 +349,8 @@ func (a *App) applyReport(c *Conn, r Report) error {
 	kind := "linux"
 	if strings.Contains(r.KernelRunning, "-pve") {
 		kind = "proxmox"
+	} else if strings.Contains(r.OS, "Windows") {
+		kind = "windows"
 	}
 	asset, err := a.st.ensureAsset(c.Name, kind, r.OS, c.Tier, "")
 	if err != nil {
@@ -395,6 +419,9 @@ func (a *App) applyReport(c *Conn, r Report) error {
 		}
 		if strings.HasPrefix(l.Addr, "127.") || strings.HasPrefix(l.Addr, "[::1]") {
 			continue // loopback-only listeners can't be reached from outside
+		}
+		if ownProcess[l.Proc] {
+			continue // Muster's own sockets (the bridge picks some ports at random)
 		}
 		key := l.Proto + "/" + m[1]
 		title := "Listening on " + strings.ToUpper(l.Proto) + " " + m[1]
