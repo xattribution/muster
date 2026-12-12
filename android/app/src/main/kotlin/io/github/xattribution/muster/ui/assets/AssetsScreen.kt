@@ -10,6 +10,10 @@ import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneSca
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import io.github.xattribution.muster.core.AssetView
 import io.github.xattribution.muster.ui.Page
@@ -52,15 +56,17 @@ fun AssetsScreen(open: String?, onOpened: () -> Unit) {
             onOpened()
         }
     }
+    var view by rememberSaveable { mutableStateOf("list") }
     val load = rememberLoad("assets") { api -> coroutineScope { val p = async { api.posture() }; val a = async { api.assets() }; p.await().assets to a.await() } }
     NavigableListDetailPaneScaffold(
         navigator = navigator,
         listPane = {
             AnimatedPane {
                 val selected = navigator.currentDestination?.contentKey?.takeIf { twoPane }
-                AssetList(load.value, load.error, load.refreshing, load::refresh, selected) { name ->
-                    scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, name) }
-                }
+                val openAsset: (String) -> Unit = { name -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, name) } }
+                val toggle: @Composable () -> Unit = { Segmented(listOf("list", "map"), view, { if (it == "list") "List" else "Map" }) { view = it } }
+                if (view == "map") MapPane(toggle, openAsset)
+                else AssetList(load.value, load.error, load.refreshing, load::refresh, selected, toggle, openAsset)
             }
         },
         detailPane = {
@@ -76,9 +82,10 @@ fun AssetsScreen(open: String?, onOpened: () -> Unit) {
 @Composable
 private fun AssetList(
     data: Pair<List<AssetView>, List<AssetView>>?, error: String?, refreshing: Boolean, refresh: () -> Unit,
-    selected: String?, onOpen: (String) -> Unit,
+    selected: String?, toggle: @Composable () -> Unit, onOpen: (String) -> Unit,
 ) {
     Page("Assets", refreshing, refresh, error = error.takeIf { data == null }) {
+        item(key = "view") { toggle() }
         if (data == null) {
             item { if (error == null) Busy() }
             return@Page

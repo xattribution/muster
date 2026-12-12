@@ -94,7 +94,7 @@ func (s *Store) sockets() []Socket {
 		for _, l := range hf.Listeners {
 			port, _ := strconv.Atoi(l.Port)
 			proto := strings.TrimSuffix(strings.TrimSuffix(l.Proto, "6"), "4")
-			if _, ok := published[proto+"/"+l.Port]; ok && (l.Proc == "docker-proxy" || l.Proc == "") {
+			if _, ok := published[proto+"/"+l.Port]; ok {
 				continue // the container row already says it
 			}
 			for _, a := range strings.Split(l.Addr, ", ") {

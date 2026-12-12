@@ -76,11 +76,15 @@ class UiTest {
     @Test
     fun cover() {
         pairAt(COVER, "cover")
-        waitFor("Needs you")
+        waitFor("Open findings")
         shot("cover-home")
         tab("Glance")
         waitFor("ubuntu-us-central")
         shot("cover-glance")
+        compose.onNodeWithText("Connections").performClick()
+        waitFor("/tcp")
+        shot("cover-connections")
+        compose.onNodeWithText("Hosts").performClick()
         tab("Assets")
         waitFor("tinbadger-vps")
         shot("cover-assets")

@@ -15,6 +15,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItemColors
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.runtime.Composable
@@ -59,32 +61,32 @@ fun MusterUi(pairLink: String?, onLinkUsed: () -> Unit) {
     val review = rememberLoad("review-count", everyMs = 120_000) { it.review().size }
     val t = tokens
     // the selected destination is a solid accent pill; everything else stays neutral
-    val item = NavigationSuiteItemColors(
-        navigationBarItemColors = NavigationBarItemDefaults.colors(selectedIconColor = t.onAccent, selectedTextColor = t.ink, indicatorColor = t.accent, unselectedIconColor = t.ink2, unselectedTextColor = t.ink2),
-        navigationRailItemColors = NavigationRailItemDefaults.colors(selectedIconColor = t.onAccent, selectedTextColor = t.ink, indicatorColor = t.accent, unselectedIconColor = t.ink2, unselectedTextColor = t.ink2),
-        navigationDrawerItemColors = NavigationSuiteDefaults.itemColors().navigationDrawerItemColors,
+    val item = androidx.compose.material3.NavigationItemColors(
+        selectedIconColor = t.onAccent, selectedTextColor = t.ink, selectedIndicatorColor = t.accent,
+        unselectedIconColor = t.ink2, unselectedTextColor = t.ink2, disabledIconColor = t.ink3, disabledTextColor = t.ink3,
     )
     val toAsset: (String) -> Unit = { openAsset = it; dest = Dest.ASSETS }
     Box(Modifier.fillMaxSize()) {
     NavigationSuiteScaffold(
         containerColor = t.page,
         navigationSuiteColors = NavigationSuiteDefaults.colors(navigationBarContainerColor = t.pane, navigationRailContainerColor = t.page),
-        navigationSuiteItems = {
+        // on the rail the destinations sit at the bottom, where thumbs reach on the unfolded screen
+        navigationItemVerticalArrangement = Arrangement.Bottom,
+        navigationItems = {
             Dest.entries.forEach { d ->
-                item(
-                    selected = d == dest, onClick = { dest = d }, colors = item, label = { Text(d.label) },
-                    icon = {
-                        val n = review.value ?: 0
-                        if (d == Dest.REVIEW && n > 0) BadgedBox(badge = { Badge(containerColor = t.bad) { Text("$n") } }) { Icon(d.icon, null) }
-                        else Icon(d.icon, null)
-                    },
+                val n = review.value ?: 0
+                NavigationSuiteItem(
+                    selected = d == dest, onClick = { dest = d },
+                    icon = { Icon(d.icon, null) }, label = { Text(d.label) },
+                    badge = if (d == Dest.REVIEW && n > 0) ({ Badge(containerColor = t.bad) { Text("$n") } }) else null,
+                    colors = item,
                 )
             }
         },
     ) {
         Box(Modifier.fillMaxSize()) {
             when (dest) {
-                Dest.HOME -> HomeScreen(onAsset = toAsset)
+                Dest.HOME -> HomeScreen(onAsset = toAsset, onGo = { dest = it })
                 Dest.GLANCE -> GlanceScreen(onAsset = toAsset)
                 Dest.ASSETS -> AssetsScreen(open = openAsset, onOpened = { openAsset = null })
                 Dest.REVIEW -> ReviewScreen()

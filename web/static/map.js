@@ -9,7 +9,6 @@
 // the CSS variables when there is no stylesheet (the app).
 
 const NS = 'http://www.w3.org/2000/svg';
-const W = 1000;
 
 function svgEl(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
@@ -32,6 +31,7 @@ export function renderMap(root, graph, opts = {}) {
   const deps = graph.edges.filter((e) => e.why !== 'runs on' && e.why !== 'faces the internet');
   const sockets = graph.sockets || [];
   let focus = null;
+  let W = 1000; // the drawing's width: the space it has, so text stays readable on a phone
 
   root.innerHTML = '';
   const bar = document.createElement('div');
@@ -130,10 +130,12 @@ export function renderMap(root, graph, opts = {}) {
 
   function show(id) {
     focus = id;
+    W = Math.max(320, Math.min(1000, Math.floor(root.clientWidth || 1000)));
+    const narrow = W < 600;
     svg.innerHTML = '';
     side.innerHTML = '';
     crumbs();
-    const BW = 200, BH = 60, G = 28;
+    const G = narrow ? 12 : 28, BW = narrow ? Math.floor((W - G) / 2) : 200, BH = 60;
     let height;
     if (!focus) {
       const internet = nodes.get('internet');
@@ -163,13 +165,28 @@ export function renderMap(root, graph, opts = {}) {
       let y = 10;
       let ib = null;
       if (faces) { ib = box(nodes.get('internet'), (W - 160) / 2, y, 160, 46); y += 90; }
-      const fb = box(n, (W - 240) / 2, y, 240, 64);
+      let fb, bottom;
+      if (narrow) {
+        // a phone: what it uses above it, what uses it below, one column of rows
+        let r = null;
+        if (uses.length) { r = row(uses.map((u) => u.n), y, BW, 54, G, (m) => show(m.id)); y = r.bottom + 60; }
+        fb = box(n, (W - Math.min(W, 260)) / 2, y, Math.min(W, 260), 64);
+        if (r) uses.forEach((u) => link(fb, r.boxes.get(u.n.id), u.why, true));
+        bottom = y + 64;
+        if (usedBy.length) {
+          const r2 = row(usedBy.map((u) => u.n), bottom + 60, BW, 54, G, (m) => show(m.id));
+          usedBy.forEach((u) => link(r2.boxes.get(u.n.id), fb, u.why, true));
+          bottom = r2.bottom;
+        }
+      } else {
+        fb = box(n, (W - 240) / 2, y, 240, 64);
+        uses.forEach((u, i) => link(fb, box(u.n, 20, y - 20 + i * (BH + 16), 180, 54, () => show(u.n.id)), u.why, true));
+        usedBy.forEach((u, i) => link(box(u.n, W - 200, y - 20 + i * (BH + 16), 180, 54, () => show(u.n.id)), fb, u.why, true));
+        bottom = Math.max(y + 64, y - 20 + Math.max(uses.length, usedBy.length) * (BH + 16));
+      }
       if (ib) link(ib, fb, 'faces the internet', false);
-      uses.forEach((u, i) => link(fb, box(u.n, 20, y - 20 + i * (BH + 16), 180, 54, () => show(u.n.id)), u.why, true));
-      usedBy.forEach((u, i) => link(box(u.n, W - 200, y - 20 + i * (BH + 16), 180, 54, () => show(u.n.id)), fb, u.why, true));
-      let bottom = Math.max(y + 64, y - 20 + Math.max(uses.length, usedBy.length) * (BH + 16));
       if (inner.length) {
-        const r = row(inner, bottom + 60, 180, 54, 18, (c) => (kids.get(c.id) ? show(c.id) : opts.onOpen ? opts.onOpen(c.id) : show(c.id)));
+        const r = row(inner, bottom + 60, narrow ? BW : 180, 54, narrow ? G : 18, (c) => (kids.get(c.id) ? show(c.id) : opts.onOpen ? opts.onOpen(c.id) : show(c.id)));
         for (const b of r.boxes.values()) link(fb, b, '', false);
         bottom = r.bottom;
       }
@@ -197,5 +214,10 @@ export function renderMap(root, graph, opts = {}) {
   }
 
   show(opts.focus || null);
+  // folding or unfolding the phone, or a resized window, redraws at the new width
+  let lastW = W;
+  if (root._mapResize) removeEventListener('resize', root._mapResize);
+  root._mapResize = () => { if (Math.abs(Math.floor(root.clientWidth) - lastW) > 40) { show(focus); lastW = W; } };
+  addEventListener('resize', root._mapResize);
   return { show };
 }

@@ -89,7 +89,24 @@ android {
 
 // Phones are arm64. The x86_64 tethersys library (for emulators) stays out of
 // release builds; other ABIs still install and just don't reach Muster over tethersys.
+// The map is drawn by the web's own map.js; the app loads it as a plain script.
+abstract class MapAssets : DefaultTask() {
+    @get:InputFile abstract val source: RegularFileProperty
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val dir = out.get().asFile.resolve("map").apply { mkdirs() }
+        dir.resolve("map.js").writeText(source.get().asFile.readText().replace("export function renderMap", "function renderMap"))
+    }
+}
+
+val mapAssets = tasks.register<MapAssets>("mapAssets") {
+    source.set(rootProject.layout.projectDirectory.file("../web/static/map.js"))
+}
+
 androidComponents {
+    onVariants { v -> v.sources.assets?.addGeneratedSourceDirectory(mapAssets, MapAssets::out) }
     onVariants(selector().withBuildType("release")) { v ->
         v.packaging.jniLibs.excludes.add("lib/x86_64/libtethersys_ffi.so")
     }

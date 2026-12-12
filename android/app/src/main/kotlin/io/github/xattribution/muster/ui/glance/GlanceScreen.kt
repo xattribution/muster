@@ -16,6 +16,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.xattribution.muster.core.GlanceHost
+import io.github.xattribution.muster.core.Socket
+import io.github.xattribution.muster.ui.assets.Segmented
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import io.github.xattribution.muster.ui.Page
 import io.github.xattribution.muster.ui.common.Busy
 import io.github.xattribution.muster.ui.common.Empty
@@ -31,9 +37,20 @@ import kotlin.math.roundToInt
 
 @Composable
 fun GlanceScreen(onAsset: (String) -> Unit) {
+    var view by rememberSaveable { mutableStateOf("hosts") }
+    if (view == "connections") ConnectionsView(onAsset) { view = it } else HostsView(onAsset) { view = it }
+}
+
+@Composable
+private fun ViewToggle(view: String, onView: (String) -> Unit) =
+    Segmented(listOf("hosts", "connections"), view, { if (it == "hosts") "Hosts" else "Connections" }, onView)
+
+@Composable
+private fun HostsView(onAsset: (String) -> Unit, onView: (String) -> Unit) {
     val load = rememberLoad("glance", everyMs = 30_000) { it.glance() }
     val g = load.value
     Page("Glance", load.refreshing, load::refresh, error = load.error.takeIf { g == null }) {
+        item(key = "view") { ViewToggle("hosts", onView) }
         if (g == null) {
             item { if (load.error == null) Busy() }
             return@Page
@@ -67,13 +84,41 @@ fun GlanceScreen(onAsset: (String) -> Unit) {
                 }
             }
         }
-        if (g.served.isNotEmpty()) {
-            item(key = "served-title") { SectionTitle("Served on the network") }
-            item(key = "served") {
+    }
+}
+
+/** Every socket Muster knows, grouped by host, by port or by protocol. */
+@Composable
+private fun ConnectionsView(onAsset: (String) -> Unit, onView: (String) -> Unit) {
+    val load = rememberLoad("network", everyMs = 60_000) { it.network() }
+    var by by rememberSaveable { mutableStateOf("device") }
+    val list = load.value
+    Page("Glance", load.refreshing, load::refresh, error = load.error.takeIf { list == null }) {
+        item(key = "view") { ViewToggle("connections", onView) }
+        item(key = "by") { Segmented(listOf("device", "port", "protocol"), by, { "By $it" }) { by = it } }
+        if (list == null) {
+            item { if (load.error == null) Busy() }
+            return@Page
+        }
+        if (list.isEmpty()) item { Section { Empty("Nothing listening that Muster knows of yet.") } }
+        val groups: List<Pair<String, List<Socket>>> = when (by) {
+            "port" -> list.groupBy { "${it.port}/${it.proto}" }.toList().sortedBy { it.second.first().port }
+            "protocol" -> list.groupBy { it.proto.uppercase() }.toList().sortedBy { it.first }
+            else -> list.groupBy { it.asset }.toList().sortedBy { it.first }
+        }
+        groups.forEach { (title, rows) ->
+            item(key = "t-$by-$title") { SectionTitle(title) }
+            item(key = "g-$by-$title") {
                 Section {
-                    g.served.entries.forEachIndexed { i, (asset, ports) ->
-                        SectionRow(first = i == 0, onClick = { onAsset(asset) }) {
-                            TwoLine(asset, ports.joinToString(" · "))
+                    rows.sortedWith(compareBy({ it.asset }, { it.port })).forEachIndexed { i, so ->
+                        SectionRow(first = i == 0, onClick = { onAsset(so.asset) }) {
+                            val what = so.container.ifBlank { so.service }.ifBlank { "unknown" }
+                            val head = when (by) {
+                                "device" -> "${so.port}/${so.proto}  $what"
+                                "port" -> "${so.asset}  $what"
+                                else -> "${so.asset}:${so.port}  $what"
+                            }
+                            TwoLine(head, listOfNotNull(so.reach, so.image.ifBlank { null }, so.target.takeIf { it > 0 && it != so.port }?.let { "to $it inside" }).joinToString(", "))
                         }
                     }
                 }

@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.5, maximum-scale=4">
+<style>
+body{margin:0;padding:0 4px 16px;background:var(--bg);color:var(--ink);font:15px/1.4 Roboto,sans-serif;font-variant-numeric:tabular-nums}
+.map-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0 12px}
+.crumb{font:inherit;font-size:14px;border:0;border-radius:8px;padding:8px 12px;background:var(--fill);color:var(--ink)}
+.crumb[aria-current]{background:var(--thumb);font-weight:600}
+.btn{font:inherit;font-size:14px;font-weight:600;color:var(--link);background:var(--fill);border:0;border-radius:980px;padding:8px 14px}
+svg.map{display:block;width:100%;height:auto}
+.map-side{margin-top:12px}
+.map-ports{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 16px;margin-top:6px}
+.map-ports div{display:flex;gap:8px;font-size:14px}.map-ports b{min-width:80px}.map-ports span{color:var(--ink-2)}
+.small{font-size:13px}.faint{color:var(--ink-3)}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="map.js"></script>
+<script>
+// The app hands over the graph and its colors; opening an asset goes back to the app.
+window.show = function (graph, vars) {
+  for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
+  renderMap(document.getElementById('map'), graph, { onOpen: (name) => Muster.open(name) });
+};
+</script>
+</body>
+</html>

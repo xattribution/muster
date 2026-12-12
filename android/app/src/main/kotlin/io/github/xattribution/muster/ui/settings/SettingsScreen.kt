@@ -181,21 +181,21 @@ fun SettingsScreen() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddHostSheet(onDismiss: () -> Unit) {
+fun AddHostSheet(onDismiss: () -> Unit, startAddress: String = "", startName: String = "") {
     val conn = LocalContext.current.graph.connection
     val scope = rememberCoroutineScope()
-    var address by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf(startAddress) }
     var port by remember { mutableStateOf("22") }
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(startName) }
     var tier by remember { mutableStateOf("internal") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var failed by remember { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = { if (!busy) onDismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), shape = SheetShape, containerColor = tokens.pane) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Add a host", style = MaterialTheme.typography.headlineSmall)
+            Text(if (startName.isBlank()) "Add a host" else "Set up $startName", style = MaterialTheme.typography.headlineSmall)
             OutlinedTextField(address, { address = it.trim() }, label = { Text("Host name or IP") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

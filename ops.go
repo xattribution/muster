@@ -259,6 +259,14 @@ func init() {
 					}
 				}
 				out := map[string]any{"asset": o, "console": a.consoleKind(as)}
+				if out["console"] != "terminal" {
+					// an SSH host without the Console yet: the apps offer to set it up by signing in once
+					for _, c := range a.st.conns() {
+						if c.Kind == "ssh" && strings.EqualFold(c.Name, as.Name) {
+							out["console_why"], out["ssh_address"] = a.consoleWhy(as), c.Host
+						}
+					}
+				}
 				open, closed := []findingOut{}, []findingOut{}
 				for _, f := range a.st.findings(`f.asset_id=?`, as.ID) {
 					if f.Closed == 0 {

@@ -75,8 +75,9 @@ Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 
 
 | Screen | Primary content |
 |---|---|
-| Overview | Posture card, suspense chart, status board by tier, due next, review |
-| Glance | Hosts table (CPU, memory and fullest-disk meters, containers up, sessions, failed units, uptime), served on the network, signed in now, failed services. On the cover screen the table becomes a list with three meters per host |
+| Overview | Posture card, tiles (findings, updates waiting with a check-now action, containers running, sources failing), due next, review |
+| Glance | Hosts \| Connections. Hosts: table (CPU, memory and fullest-disk meters, containers up, sessions, failed units, uptime), signed in now, failed services; on the cover screen the table becomes a list with three meters per host. Connections: every port a host listens on or a container publishes, by device, by port or by protocol, with how far it reaches |
+| Assets | List \| Map. Map: Internet and top-level systems, dependency arcs; tap a system to focus on what it uses, what uses it, what runs on it and the ports it serves. At phone width the focus stacks in one column |
 | Asset | Header with status and actions, facts row, suspense timeline, what changes, findings, host (meters per disk), containers, listening, sessions, wiki card, node card, history with time-to-update chart |
 | Changes | Updates per week, how updates run, history with rollback buttons |
 | Backups | Protection table, backup storage, snapshots with roll back |
@@ -96,7 +97,7 @@ Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 
 ## 8. Phone app patterns
 
 - **Cover:** large title, a line under it for connection state, content in rounded sections, a bottom navigation bar (Home, Glance, Assets, Review, Settings; Backups joins with milestone 2) with a solid accent pill on the current destination, and a count badge on Review.
-- **Unfolded:** navigation rail on the left, list grouped by urgency in the middle with a solid gray selected row, detail on the right with the main action at the bottom.
+- **Unfolded:** navigation rail on the left with its destinations at the bottom, where the thumb rests, list grouped by urgency in the middle with a solid gray selected row, detail on the right with the main action at the bottom.
 - **Rows:** swipe left to reveal the row's main action. Tap opens detail.
 - **Confirmations:** modal bottom sheet with a drag handle, what will go down, a typed-name field, Cancel and the action side by side.
 - **No fake status bars** in mockups; leave the top inset empty.

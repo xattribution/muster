@@ -72,6 +72,17 @@ data class Disk(val mount: String, val fs: String = "", @SerialName("size_kb") v
 @Serializable
 data class Container(val name: String, val image: String = "", val state: String = "", val status: String = "", val ports: String = "")
 
+/** A Portainer stack's containers, on the stack's asset. */
+@Serializable
+data class StackFacts(val host: String = "", val portainer: String = "", val containers: List<Container> = emptyList())
+
+/** Whether a container's registry has a newer image: available, current or unknown. */
+@Serializable
+data class ImageStatus(val asset: String = "", val container: String = "", val image: String = "", val status: String = "", val why: String = "", val checked: String = "")
+
+@Serializable
+data class UpdateCheck(val checked: Int = 0, val updates: Int = 0, val containers: List<ImageStatus> = emptyList())
+
 @Serializable
 data class HostSession(val user: String, val tty: String = "", val since: String = "", val from: String = "")
 
@@ -135,7 +146,12 @@ data class AssetDetail(
     val facts: Map<String, FactEnvelope> = emptyMap(),
     /** "terminal" for a host the Console reaches, "desktop" for a Proxmox screen, else "". */
     val console: String = "",
+    /** Why an SSH host has no terminal yet, and its address, to set it up by signing in. */
+    @SerialName("console_why") val consoleWhy: String = "",
+    @SerialName("ssh_address") val sshAddress: String = "",
 ) {
+    val stack: StackFacts? get() = fact("portainer", StackFacts.serializer())
+    val images: Map<String, ImageStatus> get() = fact("images", MapSerializer(String.serializer(), ImageStatus.serializer())).orEmpty()
     val host: HostFacts? get() = fact("ssh", HostFacts.serializer())
     val guest: GuestFacts? get() = fact("proxmox", GuestFacts.serializer())
     val wiki: WikiFacts? get() = fact("wiki", WikiFacts.serializer())
@@ -173,6 +189,52 @@ data class Glance(
     val sessions: List<GlanceSession> = emptyList(),
     @SerialName("failed_services") val failedServices: List<GlanceFailed> = emptyList(),
     val served: Map<String, List<String>> = emptyMap(),
+)
+
+@Serializable
+data class DashBusy(val asset: String, @SerialName("cpu_pct") val cpu: Double = 0.0, @SerialName("memory_pct") val memory: Double = 0.0, @SerialName("disk_pct") val disk: Double = 0.0, val top: String = "")
+
+@Serializable
+data class DashDue(val asset: String, val title: String = "", val due: String = "", val overdue: Boolean = false, val severity: String = "")
+
+@Serializable
+data class Dashboard(
+    val posture: Double = 0.0,
+    @SerialName("in_policy") val inPolicy: Int = 0,
+    @SerialName("out_of_policy") val outOfPolicy: Int = 0,
+    @SerialName("not_answering") val notAnswering: Int = 0,
+    @SerialName("in_maintenance") val inMaintenance: Int = 0,
+    @SerialName("next_muster") val nextMuster: String = "",
+    val musters: List<MusterDay> = emptyList(),
+    val overdue: Int = 0,
+    @SerialName("due_soon") val dueSoon: Int = 0,
+    val open: Int = 0,
+    @SerialName("security_updates") val securityUpdates: Int = 0,
+    @SerialName("other_updates") val otherUpdates: Int = 0,
+    @SerialName("image_updates") val imageUpdates: Int = 0,
+    val hosts: Int = 0,
+    @SerialName("containers_running") val containersRunning: Int = 0,
+    val containers: Int = 0,
+    val review: Int = 0,
+    val flagged: Int = 0,
+    val sources: Int = 0,
+    @SerialName("failing_sources") val failingSources: List<String> = emptyList(),
+    val busiest: List<DashBusy> = emptyList(),
+    @SerialName("coming_up") val comingUp: List<DashDue> = emptyList(),
+)
+
+/** Something listening: a host's port, or a port a container publishes. */
+@Serializable
+data class Socket(
+    val asset: String,
+    val proto: String = "",
+    val port: Int = 0,
+    val address: String = "",
+    val reach: String = "",
+    val service: String = "",
+    val container: String = "",
+    val image: String = "",
+    val target: Int = 0,
 )
 
 @Serializable
@@ -233,6 +295,12 @@ class MusterApi(val channel: MusterChannel) {
     suspend fun findings(): List<Finding> = tool("list_findings", ListSerializer(Finding.serializer()))
     suspend fun glance(): Glance = tool("glance", Glance.serializer())
     suspend fun review(): List<ReviewItem> = tool("list_review", ListSerializer(ReviewItem.serializer()))
+    suspend fun dashboard(): Dashboard = tool("dashboard", Dashboard.serializer())
+    suspend fun network(): List<Socket> = tool("network", ListSerializer(Socket.serializer()))
+    /** The map graph as JSON, handed to the map drawing as it is. */
+    suspend fun map(): JsonObject = tool("map", JsonObject.serializer())
+    suspend fun checkUpdates(asset: String = "", container: String = ""): UpdateCheck =
+        send("/api/v1/check_updates", buildJsonObject { if (asset.isNotBlank()) put("asset", asset); if (container.isNotBlank()) put("container", container) }, UpdateCheck.serializer())
     suspend fun connections(): List<ConnectionView> = tool("list_connections", ListSerializer(ConnectionView.serializer()))
 
     suspend fun setTier(asset: String, tier: String) = change("set_tier", buildJsonObject { put("asset", asset); put("tier", tier) })

@@ -26,7 +26,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.xattribution.muster.core.Finding
+import io.github.xattribution.muster.core.Dashboard
+import io.github.xattribution.muster.graph
+import io.github.xattribution.muster.ui.Dest
+import io.github.xattribution.muster.ui.common.Meter
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import io.github.xattribution.muster.core.Posture
 import io.github.xattribution.muster.ui.Page
 import io.github.xattribution.muster.ui.common.Section
@@ -43,21 +55,65 @@ import io.github.xattribution.muster.ui.rememberLoad
 import io.github.xattribution.muster.ui.theme.tokens
 import kotlin.math.roundToInt
 
-private data class Home(val posture: Posture, val findings: List<Finding>)
+private data class Home(val d: Dashboard, val posture: Posture)
 
 @Composable
-fun HomeScreen(onAsset: (String) -> Unit) {
-    val load = rememberLoad("home") { api -> coroutineScope { val p = async { api.posture() }; val f = async { api.findings() }; Home(p.await(), f.await()) } }
+fun HomeScreen(onAsset: (String) -> Unit, onGo: (Dest) -> Unit) {
+    val conn = LocalContext.current.graph.connection
+    val scope = rememberCoroutineScope()
+    val load = rememberLoad("home", everyMs = 60_000) { api -> coroutineScope { val d = async { api.dashboard() }; val p = async { api.posture() }; Home(d.await(), p.await()) } }
+    var checking by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf<String?>(null) }
     val h = load.value
     Page("Overview", load.refreshing, load::refresh, error = load.error.takeIf { h == null }) {
         if (h == null) {
             item { if (load.error == null) Busy() }
             return@Page
         }
-        item(key = "posture") { PostureCard(h.posture) }
+        val d = h.d
+        item(key = "posture") { PostureCard(d) }
+        item(key = "tiles") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile("${d.open}", "Open findings",
+                        listOf(d.overdue.takeIf { it > 0 }?.let { "$it overdue" }, d.dueSoon.takeIf { it > 0 }?.let { "$it due in 3 days" }).filterNotNull().joinToString(", ").ifBlank { "None overdue" },
+                        subColor = if (d.overdue > 0) tokens.bad else null) { onGo(Dest.ASSETS) }
+                    val pkgs = d.securityUpdates + d.otherUpdates
+                    Tile("${pkgs + d.imageUpdates}", "Updates waiting",
+                        checked ?: if (checking) "Checking images" else listOfNotNull("${d.securityUpdates} security", "${d.otherUpdates} other", d.imageUpdates.takeIf { it > 0 }?.let { "$it images" }).joinToString(", "),
+                        subColor = if (d.securityUpdates > 0) tokens.soon else null) {
+                        if (!checking) scope.launch {
+                            checking = true
+                            checked = null
+                            checked = try {
+                                val r = conn.use { it.checkUpdates() }
+                                load.refresh()
+                                "Checked ${r.checked} images, ${r.updates} newer"
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                io.github.xattribution.muster.ui.common.friendly(e)
+                            } finally {
+                                checking = false
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile("${d.containersRunning}", "Containers running", "of ${d.containers} on ${d.hosts} ${if (d.hosts == 1) "host" else "hosts"}",
+                        subColor = if (d.containersRunning < d.containers) tokens.soon else null) { onGo(Dest.GLANCE) }
+                    Tile("${d.review}", "To review", if (d.flagged > 0) "${d.flagged} flagged" else "Nothing flagged") { onGo(Dest.REVIEW) }
+                }
+            }
+        }
+        if (d.failingSources.isNotEmpty()) item(key = "failing") {
+            Section {
+                SectionRow(first = true, onClick = { onGo(Dest.SETTINGS) }) {
+                    TwoLine("${d.failingSources.size} of ${d.sources} sources failing", d.failingSources.joinToString(", "), tokens.bad)
+                }
+            }
+        }
         val needs = h.posture.assets.filter { it.state == "out" || it.state == "partial" || it.state == "silent" }
-        val overdue = h.findings.filter { it.overdue }
-        if (needs.isNotEmpty() || overdue.isNotEmpty()) {
+        if (needs.isNotEmpty()) {
             item(key = "needs-title") { SectionTitle("Needs you") }
             item(key = "needs") {
                 Section {
@@ -68,26 +124,32 @@ fun HomeScreen(onAsset: (String) -> Unit) {
                             Tag(text, u)
                         }
                     }
-                    overdue.filter { f -> needs.none { it.name == f.asset } }.forEachIndexed { i, f ->
-                        SectionRow(first = needs.isEmpty() && i == 0, onClick = { onAsset(f.asset) }) {
-                            TwoLine(f.asset, f.title)
-                            val d = dueOf(f.due, f.overdue)
-                            Tag(d.text, d.urgency)
+                }
+            }
+        }
+        if (d.busiest.isNotEmpty()) {
+            item(key = "busy-title") { SectionTitle("Busiest") }
+            item(key = "busy") {
+                Section {
+                    d.busiest.forEachIndexed { i, b ->
+                        val (label, pct) = when (b.top) { "memory" -> "Memory" to b.memory; "disk" -> "Disk" to b.disk; else -> "CPU" to b.cpu }
+                        SectionRow(first = i == 0, onClick = { onAsset(b.asset) }) {
+                            TwoLine(b.asset, label)
+                            Meter(pct, "${pct.roundToInt()}%", width = 96.dp)
                         }
                     }
                 }
             }
         }
-        val coming = h.findings.filter { !it.overdue && it.due.isNotBlank() && it.riskAcceptedUntil.isBlank() }.sortedBy { it.due }.take(8)
         item(key = "coming-title") { SectionTitle("Coming up") }
         item(key = "coming") {
             Section {
-                if (coming.isEmpty()) io.github.xattribution.muster.ui.common.Empty("Nothing due.")
-                coming.forEachIndexed { i, f ->
+                if (d.comingUp.isEmpty()) io.github.xattribution.muster.ui.common.Empty("Nothing due.")
+                d.comingUp.forEachIndexed { i, f ->
                     SectionRow(first = i == 0, onClick = { onAsset(f.asset) }) {
                         TwoLine(f.asset, f.title)
-                        val d = dueOf(f.due, false)
-                        Tag(d.text, d.urgency)
+                        val due = dueOf(f.due, f.overdue)
+                        Tag(due.text, due.urgency)
                     }
                 }
             }
@@ -95,8 +157,22 @@ fun HomeScreen(onAsset: (String) -> Unit) {
     }
 }
 
+/** A number with what it counts and one line of context; tapping goes where it's handled. */
 @Composable
-private fun PostureCard(p: Posture) {
+private fun RowScope.Tile(value: String, label: String, sub: String, subColor: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
+    val t = tokens
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(t.pane).clickable(onClick = onClick).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(value, style = MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = t.ink)
+        Text(sub, style = MaterialTheme.typography.bodySmall, color = subColor ?: t.ink3, maxLines = 2)
+    }
+}
+
+@Composable
+private fun PostureCard(p: Dashboard) {
     val t = tokens
     Section {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -124,7 +200,7 @@ private fun PostureCard(p: Posture) {
                 Legend("${p.outOfPolicy} out", t.bad)
                 Legend("${p.notAnswering} not answering", t.unk)
             }
-            if (p.musters.size >= 2) Trend(p)
+            if (p.musters.size >= 2) Trend(p.musters.map { it.posture })
         }
     }
 }
@@ -139,9 +215,8 @@ private fun Legend(text: String, color: androidx.compose.ui.graphics.Color) {
 
 /** The last 30 daily musters as a line on a gray well, no axes. */
 @Composable
-private fun Trend(p: Posture) {
+private fun Trend(vals: List<Double>) {
     val t = tokens
-    val vals = p.musters.map { it.posture }
     val lo = minOf(vals.min(), 80.0)
     Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(t.fill).padding(horizontal = 12.dp, vertical = 10.dp)) {
         Canvas(Modifier.fillMaxWidth().fillMaxHeight().semantics { contentDescription = "Posture over the last ${vals.size} musters" }) {
