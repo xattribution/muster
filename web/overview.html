@@ -110,13 +110,16 @@
 <pre class="code small" id="rv-{{.ID}}">{{.Detail}}</pre>
 <input type="hidden" id="rv-ai-{{.ID}}" value="{{.Prompt}}">
 <input name="note" maxlength="500" placeholder="Note, kept with the decision" aria-label="Note" value="{{.Note}}">
-<div class="rv-btns">
-<button class="btn pri" name="decision" value="accept">Accept</button>
-<button class="btn" name="decision" value="ignore">Ignore</button>
-{{if .Flagged}}<button class="btn" name="decision" value="unflag">Unflag</button>{{else}}<button class="btn" name="decision" value="flag">Flag</button>{{end}}
-<button class="btn" type="button" data-copy="rv-{{.ID}}">Copy details</button>
-<button class="btn" type="button" data-copy-value="rv-ai-{{.ID}}">Copy for AI</button>
+<details class="menu">
+<summary class="btn pri">Take action</summary>
+<div class="menu-list" role="menu">
+<button class="mi" name="decision" value="accept" role="menuitem"><b>Accept</b><span>It's expected. It joins the host's baseline and stops showing.</span></button>
+<button class="mi" name="decision" value="ignore" role="menuitem"><b>Ignore</b><span>Not approved, not worth acting on. Kept on the asset page with the note.</span></button>
+{{if .Flagged}}<button class="mi" name="decision" value="unflag" role="menuitem"><b>Unflag</b><span>Take the mark off. It stays in the list.</span></button>{{else}}<button class="mi" name="decision" value="flag" role="menuitem"><b>Flag</b><span>Keep it at the top, marked, until you decide.</span></button>{{end}}
+<button class="mi" type="button" data-copy="rv-{{.ID}}" role="menuitem"><b>Copy details</b><span>What changed, where and when, as plain text.</span></button>
+<button class="mi" type="button" data-copy-value="rv-ai-{{.ID}}" role="menuitem"><b>Copy for AI</b><span>The details with a question to paste into an AI chat.</span></button>
 </div>
+</details>
 </form>
 </details>
 {{end}}

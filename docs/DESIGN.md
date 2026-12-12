@@ -244,7 +244,7 @@ Muster is one self-contained app. Tailscale runs inside the Muster process throu
 
 ## 5b2. Review decisions
 
-Each review item can be accepted (it joins the host's baseline), ignored (not approved, not worth acting on; it leaves the list and the asset page keeps it under Ignored with the note) or flagged (it stays at the top, marked, with a note). Every decision is kept with its note and time in `review_log`. Each item carries a plain-text account (what changed, when, the asset, its address, the socket and process for a port) to copy, and the same text wrapped in a question for an AI. Muster's own sockets (`muster`, `muster-tether`) are never drift: the bridge picks some ports at random.
+On the web an item opens to its details, a note and one Take action menu; in the app a swipe right accepts, a swipe left ignores, and a tap opens the details with Take action listing every choice with what it does. Each review item can be accepted (it joins the host's baseline), ignored (not approved, not worth acting on; it leaves the list and the asset page keeps it under Ignored with the note) or flagged (it stays at the top, marked, with a note). Every decision is kept with its note and time in `review_log`. Each item carries a plain-text account (what changed, when, the asset, its address, the socket and process for a port) to copy, and the same text wrapped in a question for an AI. Muster's own sockets (`muster`, `muster-tether`) are never drift: the bridge picks some ports at random.
 
 ## 5c. Joining a host
 
