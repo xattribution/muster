@@ -53,7 +53,7 @@ Planned: built into Muster and set up in the app.
 
 To reach Muster away from home without opening a port, turn on **Reach from anywhere** under Settings → Phones. The app's Settings shows how it reaches the bridge, and **Test** sends a request through the bridge alone.
 
-The app updates itself from Muster: each launch checks for a newer build, and **Check** under App does it on demand. Android asks you to confirm the first update; after that, Android 12 and later install updates without asking. To publish a build, run `docker exec -i muster sh -c 'cat > /tmp/m.apk' < muster.apk` and then `docker exec muster muster app publish /tmp/m.apk <version> <code>`.
+The app updates itself from Muster: each launch checks for a newer build, and **Check** under App does it on demand. The download keeps going with the app in the background (a notification shows its progress) and picks up where it stopped if the connection drops. Android asks you to confirm the first update; after that, Android 12 and later install updates without asking. To publish a build, run `docker exec -i muster sh -c 'cat > /tmp/m.apk' < muster.apk` and then `docker exec muster muster app publish /tmp/m.apk <version> <code>`.
 
 ## 4. iPhone
 

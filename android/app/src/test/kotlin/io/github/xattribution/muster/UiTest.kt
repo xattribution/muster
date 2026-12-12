@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -111,6 +112,36 @@ class UiTest {
         shot("open-assets")
         // list and detail side by side
         assertTrue(compose.onAllNodesWithText("tinbadger-vps").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /** A change or a refresh keeps the page where it was; it doesn't jump back to the top. */
+    @Test
+    fun keepsPlace() {
+        pairAt(UNFOLDED, "place")
+        waitFor("Open findings")
+        tab("Assets")
+        waitFor("tinbadger-vps")
+        compose.onNodeWithText("ubuntu-us-central").performClick()
+        waitFor("Findings")
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).fetchSemanticsNodes().size.let { println("scrollables=$it") }
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[1].performScrollToNode(androidx.compose.ui.test.hasText("Counted in posture"))
+        compose.waitForIdle()
+        val before = compose.onNodeWithText("Counted in posture").fetchSemanticsNode().boundsInRoot.top
+        // a real change: the tier to Core and back (an asset the other tests don't look at), each one a tool call and a refresh
+        for (tier in listOf("Core", "Internet-facing")) {
+            compose.onNodeWithText(tier, useUnmergedTree = true).performClick()
+            Thread.sleep(1500)
+            compose.waitForIdle()
+        }
+        val after = compose.onNodeWithText("Counted in posture").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("moved from $before to $after", kotlin.math.abs(before - after) < 4f)
+        // another tab and back: the same asset, at the same place
+        tab("Home")
+        waitFor("Open findings")
+        tab("Assets")
+        waitFor("Counted in posture")
+        val back = compose.onNodeWithText("Counted in posture").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("after a tab switch, moved from $before to $back", kotlin.math.abs(before - back) < 4f)
     }
 
     @Test

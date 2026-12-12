@@ -56,6 +56,21 @@ fun MusterUi(pairLink: String?, onLinkUsed: () -> Unit) {
         return
     }
     val consoleAsset by g.console.collectAsState()
+    // the download's progress shows as a notification: ask once, when the first update downloads
+    val update by g.updater.state.collectAsState()
+    val ctx = LocalContext.current
+    val askNotify = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    androidx.compose.runtime.LaunchedEffect(update is io.github.xattribution.muster.data.Updater.State.Downloading) {
+        if (update is io.github.xattribution.muster.data.Updater.State.Downloading && android.os.Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            val prefs = ctx.getSharedPreferences("muster-ui", android.content.Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked-notify", false)) {
+                prefs.edit().putBoolean("asked-notify", true).apply()
+                askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
     var dest by rememberSaveable { mutableStateOf(Dest.HOME) }
     var openAsset by rememberSaveable { mutableStateOf<String?>(null) }
     val review = rememberLoad("review-count", everyMs = 120_000) { it.review().size }
@@ -84,13 +99,17 @@ fun MusterUi(pairLink: String?, onLinkUsed: () -> Unit) {
             }
         },
     ) {
+        // each destination keeps its own saved state (scroll positions, open views) while another is shown
+        val saved = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         Box(Modifier.fillMaxSize()) {
+            saved.SaveableStateProvider(dest.name) {
             when (dest) {
                 Dest.HOME -> HomeScreen(onAsset = toAsset, onGo = { dest = it })
                 Dest.GLANCE -> GlanceScreen(onAsset = toAsset)
                 Dest.ASSETS -> AssetsScreen(open = openAsset, onOpened = { openAsset = null })
                 Dest.REVIEW -> ReviewScreen()
                 Dest.SETTINGS -> SettingsScreen()
+            }
             }
         }
     }

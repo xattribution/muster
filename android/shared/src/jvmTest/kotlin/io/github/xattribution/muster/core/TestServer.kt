@@ -46,6 +46,15 @@ class TestServer : AutoCloseable {
         error("server didn't start: " + log.readText())
     }
 
+    /** Publishes [apk] as the phone app, the way `muster app publish` does on the server. */
+    fun publishApp(apk: File, version: String, code: Long) {
+        val pb = ProcessBuilder(binary.absolutePath, "app", "publish", apk.absolutePath, version, code.toString())
+        pb.environment()["MUSTER_STATE"] = state.absolutePath
+        val p = pb.redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        check(p.waitFor() == 0) { out }
+    }
+
     fun stop() {
         proc?.destroy()
         proc?.waitFor(10, TimeUnit.SECONDS)

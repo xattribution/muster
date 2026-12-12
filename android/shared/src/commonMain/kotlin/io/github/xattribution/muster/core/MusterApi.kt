@@ -336,20 +336,32 @@ class MusterApi(val channel: MusterChannel) {
         if (e.status == 404) null else throw e
     }
 
-    /** Streams the published APK into [sink], calling [progress] with bytes so far. */
-    suspend fun downloadApp(sink: okio.Sink, progress: (Long) -> Unit = {}) = withContext(ioDispatcher) {
-        channel.call("GET", "/api/app/apk").use { r ->
+    /**
+     * Streams the published APK from byte [from] on. [open] gets whether Muster
+     * sent just the rest (true) or the whole file (false, so the caller starts
+     * the file over) and returns where the bytes go; [progress] gets the bytes
+     * written in this call. [build] (the release's SHA-256) makes sure a resume
+     * never mixes two builds.
+     */
+    suspend fun downloadApp(from: Long = 0, build: String = "", open: (Boolean) -> okio.Sink, progress: (Long) -> Unit = {}) = withContext(ioDispatcher) {
+        val headers = if (from > 0) mapOf("Range" to "bytes=$from-") else emptyMap()
+        channel.call("GET", "/api/app/apk", headers).use { r ->
             if (!r.ok) throw MusterApiException(r.status, "Muster answered ${r.status}.")
-            val buf = okio.Buffer()
-            var total = 0L
-            while (true) {
-                val n = r.body.read(buf, 64 * 1024)
-                if (n == -1L) break
-                total += n
-                sink.write(buf, n)
-                progress(total)
+            if (build.isNotEmpty() && r.header("X-Muster-SHA256")?.equals(build, ignoreCase = true) == false) {
+                throw MusterApiException(409, "Muster published a newer build meanwhile.")
             }
-            sink.flush()
+            open(from > 0 && r.status == 206).use { sink ->
+                val buf = okio.Buffer()
+                var total = 0L
+                while (true) {
+                    val n = r.body.read(buf, 64 * 1024)
+                    if (n == -1L) break
+                    total += n
+                    sink.write(buf, n)
+                    sink.flush()
+                    progress(total)
+                }
+            }
         }
     }
 

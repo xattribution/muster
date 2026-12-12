@@ -16,9 +16,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okio.HashingSink
+import kotlinx.coroutines.delay
 import okio.buffer
 import okio.sink
+import okio.source
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -69,21 +70,50 @@ class Updater(private val context: Context, private val connection: Connection) 
         }
     }
 
+    /**
+     * Downloads [rel] into a file that survives a dropped connection: each try
+     * asks for the rest, so a sleep, a network change or a slow link costs
+     * nothing already received. A foreground service keeps the app running
+     * while the download goes, so it carries on in the background.
+     */
     private suspend fun download(rel: AppRelease): File = withContext(Dispatchers.IO) {
         val dir = context.cacheDir.resolve("update").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = dir.resolve("muster-${rel.code}.apk")
-        _state.value = State.Downloading(rel, 0)
-        val hashing = HashingSink.sha256(file.sink())
-        hashing.buffer().use { out ->
-            connection.use { api -> api.downloadApp(out) { _state.value = State.Downloading(rel, it) } }
+        val file = dir.resolve("muster-${rel.code}-${rel.sha256.take(12)}.apk")
+        dir.listFiles()?.filter { it != file }?.forEach { it.delete() } // other builds
+        if (file.length() > rel.size) file.delete()
+        UpdateService.start(context)
+        try {
+            var tries = 0
+            var waitMs = 2_000L
+            while (file.length() < rel.size) {
+                val from = file.length()
+                _state.value = State.Downloading(rel, from)
+                try {
+                    connection.use { api ->
+                        api.downloadApp(from, rel.sha256, open = { rest -> file.sink(append = rest) }) { n ->
+                            _state.value = State.Downloading(rel, from + n)
+                            UpdateService.progress(context, from + n, rel.size)
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (e is io.github.xattribution.muster.core.MusterApiException && e.status in 400..499 && e.status != 416) throw e
+                    if (file.length() > from) { tries = 0; waitMs = 2_000L } // it moved: keep going
+                    if (++tries > MAX_TRIES) throw e
+                    Log.i(TAG, "download stopped at ${file.length()} of ${rel.size} (${e.message}); trying again")
+                    delay(waitMs)
+                    waitMs = minOf(waitMs * 2, 30_000L)
+                }
+            }
+            val got = file.source().buffer().use { src -> okio.HashingSink.sha256(okio.blackholeSink()).also { h -> src.readAll(h) }.hash.hex() }
+            if (file.length() != rel.size || !got.equals(rel.sha256, ignoreCase = true)) {
+                file.delete()
+                throw IllegalStateException("The download didn't match what Muster published")
+            }
+            file
+        } finally {
+            UpdateService.stop(context)
         }
-        val got = hashing.hash.hex()
-        if (file.length() != rel.size || !got.equals(rel.sha256, ignoreCase = true)) {
-            file.delete()
-            throw IllegalStateException("The download didn't match what Muster published")
-        }
-        file
     }
 
     private fun install(file: File) {
@@ -106,6 +136,7 @@ class Updater(private val context: Context, private val connection: Connection) 
 
     companion object {
         const val TAG = "MusterUpdate"
+        private const val MAX_TRIES = 8
     }
 }
 

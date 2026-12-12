@@ -62,6 +62,31 @@ class ChannelInteropTest {
         assertTrue(again.message!!.contains("already used"), again.message)
     }
 
+    /** The app download resumes from where it stopped, and a full answer starts the file over. */
+    @Test
+    fun appDownloadResumes() = runBlocking {
+        val (res, _) = pair()
+        val api = api(res.keys, res.server.pins.toSet())
+        val bytes = ByteArray(300_000) { (it * 7 % 251).toByte() }
+        val apk = File(server.dir, "fake.apk").apply { writeBytes(bytes) }
+        server.publishApp(apk, "9.9.9", 9_009_009)
+        val rel = api.appLatest()!!
+        assertEquals(bytes.size.toLong(), rel.size)
+        // the first 100 kB, then the rest with a range
+        val got = java.io.ByteArrayOutputStream()
+        got.write(bytes, 0, 100_000)
+        var resumed: Boolean? = null
+        val sink = object : okio.ForwardingSink(okio.blackholeSink()) {
+            override fun write(source: okio.Buffer, byteCount: Long) = got.write(source.readByteArray(byteCount))
+        }
+        api.downloadApp(100_000, rel.sha256, open = { rest -> resumed = rest; sink })
+        assertEquals(true, resumed)
+        assertTrue(bytes.contentEquals(got.toByteArray()), "resumed bytes differ")
+        // another build's hash refuses to resume
+        val e = assertFailsWith<MusterApiException> { api.downloadApp(10, "00".repeat(32), open = { okio.blackholeSink() }) }
+        assertEquals(409, e.status)
+    }
+
     @Test
     fun handshakeRacesAddressesOnANewNetwork() = runBlocking {
         val (res, _) = pair()

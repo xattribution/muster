@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 const builtinAppDir = "/usr/share/muster/app"
@@ -110,8 +111,10 @@ func (a *App) serveAPK(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
-	w.Header().Set("Content-Length", strconv.FormatInt(rel.Size, 10))
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="muster-%s.apk"`, rel.Version))
 	w.Header().Set("X-Muster-SHA256", rel.SHA256)
-	_, _ = io.Copy(w, f)
+	// ranges, so a download that dropped (the phone slept, the network changed) resumes;
+	// the ETag is the build's hash, so a resume never mixes two builds
+	w.Header().Set("ETag", `"`+rel.SHA256+`"`)
+	http.ServeContent(w, r, "muster.apk", time.Time{}, f)
 }

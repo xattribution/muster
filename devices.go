@@ -502,7 +502,7 @@ type innerReq struct {
 	Length *int64            `json:"l"`
 }
 
-var innerHeaders = []string{"Content-Type", "Accept"}
+var innerHeaders = []string{"Content-Type", "Accept", "Range"} // Range: an app download picks up where it stopped
 
 type deviceKey struct{}
 

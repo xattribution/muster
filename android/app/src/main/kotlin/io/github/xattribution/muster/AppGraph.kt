@@ -14,6 +14,8 @@ class AppGraph(val app: Application, keyWrapper: (String) -> KeyWrapper) {
     val tether = Tether(app.filesDir.resolve("tether"), { device.current?.info?.deviceName?.ifBlank { null } ?: Build.MODEL })
     val connection = Connection(app, device, tether)
     val updater = Updater(app, connection)
+    /** The last answer each screen loaded, so a screen comes back (a tab switch, a fold) with its data and its place. */
+    val loads = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Any?>>()
     /** The asset whose terminal is open, full screen, or null. */
     val console = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 }

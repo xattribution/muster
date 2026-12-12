@@ -25,16 +25,26 @@ class Load<T>(private val data: MutableState<T?>, private val err: MutableState<
 
 @Composable
 fun <T> rememberLoad(vararg keys: Any?, everyMs: Long = 60_000, load: suspend (MusterApi) -> T): Load<T> {
-    val conn = LocalContext.current.graph.connection
-    val data = remember(*keys) { mutableStateOf<T?>(null) }
+    val graph = LocalContext.current.graph
+    val conn = graph.connection
+    val cacheKey = (listOf(graph.device.current?.home) + keys.toList()).joinToString("\u0000")
+    @Suppress("UNCHECKED_CAST")
+    val cached = remember(*keys) { graph.loads[cacheKey] as Pair<Long, T?>? }
+    // a screen that comes back shows what it had right away, so lists keep their scroll position
+    val data = remember(*keys) { mutableStateOf<T?>(cached?.second) }
     val err = remember(*keys) { mutableStateOf<String?>(null) }
     val busy = remember(*keys) { mutableStateOf(false) }
     var tick by remember(*keys) { mutableIntStateOf(0) }
     LaunchedEffect(tick, *keys) {
+        // an answer a few seconds old is good enough for a tab switch; a pull or a change asks again
+        val age = cached?.let { System.currentTimeMillis() - it.first } ?: Long.MAX_VALUE
+        if (tick == 0 && age < FRESH_MS) delay(minOf(everyMs, FRESH_MS) - age)
         while (true) {
             busy.value = true
             try {
-                data.value = conn.use(load)
+                val v = conn.use(load)
+                data.value = v
+                graph.loads[cacheKey] = System.currentTimeMillis() to v
                 err.value = null
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -47,6 +57,8 @@ fun <T> rememberLoad(vararg keys: Any?, everyMs: Long = 60_000, load: suspend (M
     }
     return remember(*keys) { Load(data, err, busy) { tick++ } }
 }
+
+private const val FRESH_MS = 15_000L
 
 /** Runs one change against Muster, then [after] (usually a refresh). Errors go to [onError]. */
 suspend fun change(conn: io.github.xattribution.muster.data.Connection, onError: (String) -> Unit, block: suspend (MusterApi) -> Unit, after: () -> Unit) {

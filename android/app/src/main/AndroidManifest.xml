@@ -8,6 +8,10 @@
     <!-- updates come from the paired Muster, not a store -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- an update keeps downloading with the app in the background -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -46,5 +50,6 @@
             </intent-filter>
         </activity>
         <receiver android:name=".data.InstallResult" android:exported="false" />
+        <service android:name=".data.UpdateService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 </manifest>
