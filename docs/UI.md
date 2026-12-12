@@ -75,7 +75,8 @@ Spacing is on an 8 px grid: 24 px page padding and gaps between sections, 16 to 
 
 | Screen | Primary content |
 |---|---|
-| Overview | Posture card, tiles (findings, updates waiting with a check-now action, containers running, sources failing), due next, review |
+| Overview | Posture card, tiles (findings, updates waiting, containers running, sources failing), due next, review. The updates tile opens Updates; the findings and containers tiles open their lists in place (a bottom sheet in the app) |
+| Updates | Update all as the one main action; the waiting list numbered in run order with versions and the way back; the running steps; the history with Roll back |
 | Glance | Hosts \| Connections. Hosts: table (CPU, memory and fullest-disk meters, containers up, sessions, failed units, uptime), signed in now, failed services; on the cover screen the table becomes a list with three meters per host. Connections: every port a host listens on or a container publishes, by device, by port or by protocol, with how far it reaches |
 | Assets | List \| Map. Map: Internet and top-level systems, dependency arcs; tap a system to focus on what it uses, what uses it, what runs on it and the ports it serves. At phone width the focus stacks in one column |
 | Asset | Header with status and actions, facts row, suspense timeline, what changes, findings, host (meters per disk), containers, listening, sessions, wiki card, node card, history with time-to-update chart |

@@ -566,6 +566,36 @@ func init() {
 				}
 				return res, nil
 			}},
+		{Name: "updates", Description: "Everything waiting to be updated, in the order Muster runs it (apps and containers first, then Proxmox guests, then other hosts, then Proxmox nodes and the NAS, and the host Muster runs on last; fewer dependents first): each with its kind (packages, container, stack, app), current and available versions, package lists, how it rolls back (snapshot, previous image or images, previous version, or none), and whether Muster can run it with the reason when not. Also the update running now, step by step, and the recent history of updates and rollbacks.",
+			Run: func(_ context.Context, a *App, _ Args) (any, error) { return a.updatesView(), nil }},
+		{Name: "update", Write: true, Description: "Run updates in the background, one at a time in the order `updates` shows, each with its safety net first (a Proxmox snapshot of a guest, the earlier image or version recorded) and a health check after (the host reports with no newly failed services, the container or stack is running and healthy, the app is running). Stops at the first failure and keeps its way back for `rollback`. all=true runs everything Muster can; asset alone runs everything on that asset; asset with kind and target runs one item. Never reboots.",
+			Params: []Param{{"all", "boolean", "everything Muster can update", false}, sp("asset", "only this asset", false), sp("kind", "packages, container, stack or app (with asset)", false), sp("target", "the container, stack or app (with asset and kind)", false)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				all, _ := in.boolean("all")
+				asset, kind, target := in.str("asset"), in.str("kind"), in.str("target")
+				if !all && asset == "" {
+					return nil, bad("say all=true, or name an asset")
+				}
+				run, items, err := a.startUpdates(sourceOf(ctx), func(it UpdateItem) bool {
+					if all {
+						return true
+					}
+					return strings.EqualFold(it.Asset, asset) && (kind == "" || it.Kind == kind) && (target == "" || strings.EqualFold(it.Target, target))
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"run": run, "steps": items}, nil
+			}},
+		{Name: "rollback", Write: true, Description: "Undo one update from the history (`updates` recent, can_undo true): a Proxmox guest goes back to the snapshot taken before (and starts), a container or stack goes back to its earlier images, a TrueNAS app to its earlier version. Runs in the background; the history shows the result.",
+			Params: []Param{ip("action_id", "the update's id from the history", true)},
+			Run: func(ctx context.Context, a *App, in Args) (any, error) {
+				id, err := a.startRollback(sourceOf(ctx), int64(in.int("action_id")))
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"rollback": id}, nil
+			}},
 		{Name: "check_updates", Write: true, Description: "Check containers for newer images in their registries now: all of them, one asset's (a host or a Portainer stack), or one container's. A newer image is a low finding, \"Update available: <container>\". Muster also checks on its own, using answers up to six hours old.",
 			Params: []Param{sp("asset", "only this host or stack", false), sp("container", "only this container (with asset)", false)},
 			Run: func(ctx context.Context, a *App, in Args) (any, error) {

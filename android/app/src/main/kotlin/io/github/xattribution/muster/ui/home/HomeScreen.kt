@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,11 +62,8 @@ private data class Home(val d: Dashboard, val posture: Posture)
 
 @Composable
 fun HomeScreen(onAsset: (String) -> Unit, onGo: (Dest) -> Unit) {
-    val conn = LocalContext.current.graph.connection
-    val scope = rememberCoroutineScope()
     val load = rememberLoad("home", everyMs = 60_000) { api -> coroutineScope { val d = async { api.dashboard() }; val p = async { api.posture() }; Home(d.await(), p.await()) } }
-    var checking by remember { mutableStateOf(false) }
-    var checked by remember { mutableStateOf<String?>(null) }
+    var sheet by remember { mutableStateOf<String?>(null) }
     val h = load.value
     Page("Overview", load.refreshing, load::refresh, error = load.error.takeIf { h == null }) {
         if (h == null) {
@@ -77,30 +77,15 @@ fun HomeScreen(onAsset: (String) -> Unit, onGo: (Dest) -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tile("${d.open}", "Open findings",
                         listOf(d.overdue.takeIf { it > 0 }?.let { "$it overdue" }, d.dueSoon.takeIf { it > 0 }?.let { "$it due in 3 days" }).filterNotNull().joinToString(", ").ifBlank { "None overdue" },
-                        subColor = if (d.overdue > 0) tokens.bad else null) { onGo(Dest.ASSETS) }
+                        subColor = if (d.overdue > 0) tokens.bad else null) { sheet = "findings" }
                     val pkgs = d.securityUpdates + d.otherUpdates
                     Tile("${pkgs + d.imageUpdates}", "Updates waiting",
-                        checked ?: if (checking) "Checking images" else listOfNotNull("${d.securityUpdates} security", "${d.otherUpdates} other", d.imageUpdates.takeIf { it > 0 }?.let { "$it images" }).joinToString(", "),
-                        subColor = if (d.securityUpdates > 0) tokens.soon else null) {
-                        if (!checking) scope.launch {
-                            checking = true
-                            checked = null
-                            checked = try {
-                                val r = conn.use { it.checkUpdates() }
-                                load.refresh()
-                                "Checked ${r.checked} images, ${r.updates} newer"
-                            } catch (e: Exception) {
-                                if (e is kotlinx.coroutines.CancellationException) throw e
-                                io.github.xattribution.muster.ui.common.friendly(e)
-                            } finally {
-                                checking = false
-                            }
-                        }
-                    }
+                        listOfNotNull("${d.securityUpdates} security", "${d.otherUpdates} other", d.imageUpdates.takeIf { it > 0 }?.let { "$it images" }).joinToString(", "),
+                        subColor = if (d.securityUpdates > 0) tokens.soon else null) { onGo(Dest.UPDATES) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Tile("${d.containersRunning}", "Containers running", "of ${d.containers} on ${d.hosts} ${if (d.hosts == 1) "host" else "hosts"}",
-                        subColor = if (d.containersRunning < d.containers) tokens.soon else null) { onGo(Dest.GLANCE) }
+                        subColor = if (d.containersRunning < d.containers) tokens.soon else null) { sheet = "containers" }
                     Tile("${d.review}", "To review", if (d.flagged > 0) "${d.flagged} flagged" else "Nothing flagged") { onGo(Dest.REVIEW) }
                 }
             }
@@ -154,6 +139,10 @@ fun HomeScreen(onAsset: (String) -> Unit, onGo: (Dest) -> Unit) {
                 }
             }
         }
+    }
+    when (sheet) {
+        "findings" -> FindingsSheet(onDismiss = { sheet = null }) { sheet = null; onAsset(it) }
+        "containers" -> ContainersSheet(onDismiss = { sheet = null }) { sheet = null; onAsset(it) }
     }
 }
 
@@ -224,6 +213,55 @@ private fun Trend(vals: List<Double>) {
             fun y(v: Double) = (size.height * (1 - (v - lo) / (100 - lo))).toFloat()
             for (i in 1 until vals.size) {
                 drawLine(t.ink2, Offset(step * (i - 1), y(vals[i - 1])), Offset(step * i, y(vals[i])), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+            }
+        }
+    }
+}
+
+/** Open findings by due date, in place: what they are without leaving Home. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun FindingsSheet(onDismiss: () -> Unit, onAsset: (String) -> Unit) {
+    val load = rememberLoad("findings-sheet") { it.findings() }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = io.github.xattribution.muster.ui.theme.SheetShape, containerColor = tokens.pane) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Open findings", style = MaterialTheme.typography.headlineSmall)
+            val list = load.value?.filter { it.closed.isBlank() }?.sortedWith(compareBy({ !it.overdue }, { it.due.ifBlank { "9" } }))
+            if (list == null) Busy()
+            else Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                list.forEachIndexed { i, f ->
+                    SectionRow(first = i == 0, onClick = { onAsset(f.asset) }) {
+                        TwoLine(f.title, f.asset)
+                        val d = dueOf(f.due, f.overdue)
+                        if (f.due.isBlank()) Tag("Watching", Urgency.OPEN) else Tag(d.text, d.urgency)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Containers per host, in place: running of all, and which ones aren't. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ContainersSheet(onDismiss: () -> Unit, onAsset: (String) -> Unit) {
+    val load = rememberLoad("containers-sheet") { it.glance() }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = io.github.xattribution.muster.ui.theme.SheetShape, containerColor = tokens.pane) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Containers", style = MaterialTheme.typography.headlineSmall)
+            val hosts = load.value?.hosts?.filter { it.containersRunning.isNotBlank() }
+            if (hosts == null) Busy()
+            else Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                hosts.forEachIndexed { i, h ->
+                    SectionRow(first = i == 0, onClick = { onAsset(h.asset) }) {
+                        TwoLine(h.asset, null)
+                        // "5 of 6"
+                        val n = Regex("""\d+""").findAll(h.containersRunning).map { it.value.toInt() }.toList()
+                        Tag(h.containersRunning, if (n.size == 2 && n[0] < n[1]) Urgency.SOON else Urgency.OK)
+                    }
+                }
             }
         }
     }

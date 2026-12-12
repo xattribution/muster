@@ -171,7 +171,11 @@ func (a *App) runToolHTTP(w http.ResponseWriter, r *http.Request, full bool) {
 			}
 		}
 	}
-	out, err := a.callTool(r.Context(), name, in, full)
+	src := "the API"
+	if deviceOf(r) != "" {
+		src = "the phone app"
+	}
+	out, err := a.callTool(withSource(r.Context(), src), name, in, full)
 	switch {
 	case errors.Is(err, errForbidden):
 		jsonErr(w, http.StatusForbidden, err.Error())
@@ -257,7 +261,7 @@ func (a *App) mcpHandle(ctx context.Context, m rpcReq, full bool) map[string]any
 		if _, ok := toolByName(p.Name); !ok {
 			return reply(nil, &rpcErr{-32602, "unknown tool: " + p.Name})
 		}
-		out, err := a.callTool(ctx, p.Name, p.Arguments, full)
+		out, err := a.callTool(withSource(ctx, "MCP"), p.Name, p.Arguments, full)
 		if err != nil {
 			return reply(map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": err.Error()}}}, nil)
 		}
@@ -393,7 +397,7 @@ func callCmd(cfg Config, args []string) error {
 		return err
 	}
 	defer done()
-	out, err := a.callTool(context.Background(), args[0], in, true)
+	out, err := a.callTool(withSource(context.Background(), "muster call"), args[0], in, true)
 	if err != nil {
 		return err
 	}

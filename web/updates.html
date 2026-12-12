@@ -1,0 +1,44 @@
+{{define "content"}}{{$d := .Data}}
+<main>
+<section>
+<div class="sec-row"><h1 class="sec">Updates<button class="btn info" type="button" aria-label="How updates run" title="One at a time in this order: apps and containers, then Proxmox guests, then other hosts, then Proxmox nodes and the NAS, with the host Muster runs on last. Each gets its safety net first (a snapshot of a guest, the earlier image or version kept) and a health check after. A run stops at the first failure, with its way back ready. Nothing reboots.">i</button></h1>
+{{if $d.Running}}<span class="small faint">Running</span>{{else if $d.Can}}<form method="post" action="/updates/run"><input type="hidden" name="all" value="1"><button class="btn pri" type="submit">Update all {{$d.Can}}</button></form>{{end}}</div>
+{{with $d.Running}}
+<div class="pane" style="margin-bottom: 16px"><table class="t"><tbody>{{range .Steps}}<tr>
+<td class="b">{{.Asset}}{{if .Target}} <span class="muted">{{.Target}}</span>{{end}}</td><td class="muted">{{.Detail}}</td>
+<td style="text-align: right">{{template "state" .State}}</td></tr>{{end}}</tbody></table></div>
+<meta http-equiv="refresh" content="4">
+{{end}}
+<div class="pane scroll">
+{{if not $d.Waiting}}<div class="empty">Everything is current.</div>{{else}}
+<table class="t" style="min-width: 760px">
+<thead><tr><th scope="col" style="width: 4%">#</th><th scope="col" style="width: 26%">What</th><th scope="col" style="width: 34%">Version</th><th scope="col" style="width: 18%">Way back</th><th scope="col" style="width: 18%"></th></tr></thead>
+<tbody>{{range $d.Waiting}}<tr>
+<td class="faint">{{.Order}}</td>
+<td><span class="b">{{if eq .Kind "packages"}}{{.Asset}}: {{.Count}} packages{{else if eq .Kind "stack"}}{{.Asset}}: {{.Count}} containers{{else if eq .Kind "container"}}{{.Target}}{{else}}{{.Target}}{{end}}</span>
+{{if eq .Kind "container"}}<div class="small faint">on {{.Host}}</div>{{end}}{{if .Security}}<div class="small" style="color: var(--soon)">{{.Security}} security</div>{{end}}</td>
+<td class="small">{{if .Packages}}<details><summary>{{len .Packages}} packages</summary>{{range .Packages}}<div><span class="b">{{.Name}}</span> <span class="id muted">{{.From}} → {{.To}}</span></div>{{end}}</details>
+{{else if .Items}}{{range .Items}}<div class="id muted">{{.}}</div>{{end}}
+{{else}}<span class="id muted">{{.Current}}{{if .Available}} → {{.Available}}{{end}}</span>{{end}}
+{{if .Note}}<div class="small" style="color: var(--soon)">{{.Note}}</div>{{end}}</td>
+<td class="muted">{{if eq .Undo "snapshot"}}Snapshot first{{else if .Undo}}Can roll back{{else}}None{{end}}</td>
+<td style="text-align: right">{{if .Can}}{{if not $d.Running}}<form method="post" action="/updates/run"><input type="hidden" name="asset" value="{{.Asset}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="target" value="{{.Target}}"><button class="btn" type="submit">Update</button></form>{{end}}
+{{else}}<span class="small faint">{{.Why}}</span>{{end}}</td>
+</tr>{{end}}</tbody></table>{{end}}
+</div>
+{{if $d.Recent}}
+<h2 class="sec" style="margin-top: 24px">History</h2>
+<div class="pane scroll"><table class="t" style="min-width: 760px">
+<thead><tr><th scope="col" style="width: 24%">What</th><th scope="col" style="width: 36%">Result</th><th scope="col" style="width: 16%">When</th><th scope="col" style="width: 12%"></th><th scope="col" style="width: 12%"></th></tr></thead>
+<tbody>{{range $d.Recent}}<tr>
+<td><span class="b">{{if eq .Kind "rollback"}}Roll back {{end}}{{.Asset}}</span>{{if .Target}} <span class="muted">{{.Target}}</span>{{end}}<div class="small faint">{{.Source}}</div></td>
+<td class="small">{{.Detail}}{{if or .Old .New}}<div class="id muted">{{.Old}}{{if .New}} → {{.New}}{{end}}</div>{{end}}{{if .Log}}<details><summary>Output</summary><pre class="id" style="white-space: pre-wrap">{{.Log}}</pre></details>{{end}}</td>
+<td class="muted">{{.Finished}}</td>
+<td>{{template "state" .State}}</td>
+<td style="text-align: right">{{if and .CanUndo (not $d.Running)}}<form method="post" action="/updates/rollback"><input type="hidden" name="id" value="{{.ID}}"><button class="btn" type="submit">Roll back</button></form>{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+{{end}}
+</section>
+</main>
+{{end}}
+{{define "state"}}{{if eq . "ok"}}<span class="k k-ok">Done</span>{{else if eq . "failed"}}<span class="k k-over">Failed</span>{{else if eq . "rolled_back"}}<span class="k k-open">Rolled back</span>{{else if eq . "skipped"}}<span class="k k-open">Skipped</span>{{else if eq . "interrupted"}}<span class="k k-soon">Interrupted</span>{{else if eq . "queued"}}<span class="k k-open">Queued</span>{{else}}<span class="k k-open">Running</span>{{end}}{{end}}

@@ -43,8 +43,14 @@ func TestImageUpdateChecks(t *testing.T) {
 				w.WriteHeader(401)
 				return
 			}
+			if strings.HasSuffix(r.URL.Path, "/sha256:new") { // the new image's manifest, for its version
+				w.Write([]byte(`{"config":{"digest":"sha256:cfg"}}`))
+				return
+			}
 			heads++
 			w.Header().Set("Docker-Content-Digest", "sha256:new")
+		case r.URL.Path == "/v2/team/app/blobs/sha256:cfg":
+			w.Write([]byte(`{"config":{"Labels":{"org.opencontainers.image.version":"2.0"}}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -66,6 +72,9 @@ func TestImageUpdateChecks(t *testing.T) {
 	st := map[string]string{}
 	for _, s := range got {
 		st[s.Container] = s.Status
+		if s.Container == "app-old" && s.Latest != "2.0" {
+			t.Errorf("the newer image's version: %q", s.Latest)
+		}
 	}
 	if st["app-old"] != "available" || st["app-new"] != "current" || st["built"] != "unknown" {
 		t.Fatalf("statuses: %+v", got)

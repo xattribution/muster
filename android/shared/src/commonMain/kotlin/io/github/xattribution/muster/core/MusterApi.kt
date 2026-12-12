@@ -70,7 +70,7 @@ data class Disk(val mount: String, val fs: String = "", @SerialName("size_kb") v
 }
 
 @Serializable
-data class Container(val name: String, val image: String = "", val state: String = "", val status: String = "", val ports: String = "")
+data class Container(val name: String, val image: String = "", val state: String = "", val status: String = "", val ports: String = "", val version: String = "")
 
 /** A Portainer stack's containers, on the stack's asset. */
 @Serializable
@@ -78,7 +78,7 @@ data class StackFacts(val host: String = "", val portainer: String = "", val con
 
 /** Whether a container's registry has a newer image: available, current or unknown. */
 @Serializable
-data class ImageStatus(val asset: String = "", val container: String = "", val image: String = "", val status: String = "", val why: String = "", val checked: String = "")
+data class ImageStatus(val asset: String = "", val container: String = "", val image: String = "", val status: String = "", val why: String = "", val checked: String = "", val current: String = "", val latest: String = "")
 
 @Serializable
 data class UpdateCheck(val checked: Int = 0, val updates: Int = 0, val containers: List<ImageStatus> = emptyList())
@@ -223,6 +223,60 @@ data class Dashboard(
     @SerialName("coming_up") val comingUp: List<DashDue> = emptyList(),
 )
 
+@Serializable
+data class PkgFact(val name: String, val from: String = "", val to: String = "", val security: Boolean = false)
+
+/** One thing waiting to be updated, in the order Muster runs them. */
+@Serializable
+data class UpdateItem(
+    val order: Int = 0,
+    val asset: String,
+    val kind: String = "",
+    val target: String = "",
+    val host: String = "",
+    val current: String = "",
+    val available: String = "",
+    val count: Int = 0,
+    val security: Int = 0,
+    val packages: List<PkgFact> = emptyList(),
+    val items: List<String> = emptyList(),
+    val undo: String = "",
+    val can: Boolean = false,
+    val why: String = "",
+    val note: String = "",
+)
+
+/** One update or rollback in the history. */
+@Serializable
+data class UpdateAction(
+    val id: Long,
+    val run: Long = 0,
+    val started: String = "",
+    val finished: String = "",
+    val source: String = "",
+    val asset: String = "",
+    val kind: String = "",
+    val target: String = "",
+    val state: String = "",
+    val detail: String = "",
+    val old: String = "",
+    val new: String = "",
+    @SerialName("can_undo") val canUndo: Boolean = false,
+    val log: String = "",
+    val of: Long = 0,
+)
+
+@Serializable
+data class UpdateRun(val run: Long = 0, val current: Long = 0, val steps: List<UpdateAction> = emptyList())
+
+@Serializable
+data class UpdatesView(
+    val waiting: List<UpdateItem> = emptyList(),
+    val can: Int = 0,
+    val running: UpdateRun? = null,
+    val recent: List<UpdateAction> = emptyList(),
+)
+
 /** Something listening: a host's port, or a port a container publishes. */
 @Serializable
 data class Socket(
@@ -299,6 +353,10 @@ class MusterApi(val channel: MusterChannel) {
     suspend fun network(): List<Socket> = tool("network", ListSerializer(Socket.serializer()))
     /** The map graph as JSON, handed to the map drawing as it is. */
     suspend fun map(): JsonObject = tool("map", JsonObject.serializer())
+    suspend fun updates(): UpdatesView = tool("updates", UpdatesView.serializer())
+    suspend fun update(all: Boolean = false, asset: String = "", kind: String = "", target: String = "") =
+        change("update", buildJsonObject { if (all) put("all", true); if (asset.isNotBlank()) put("asset", asset); if (kind.isNotBlank()) put("kind", kind); if (target.isNotBlank()) put("target", target) })
+    suspend fun rollback(actionId: Long) = change("rollback", buildJsonObject { put("action_id", actionId) })
     suspend fun checkUpdates(asset: String = "", container: String = ""): UpdateCheck =
         send("/api/v1/check_updates", buildJsonObject { if (asset.isNotBlank()) put("asset", asset); if (container.isNotBlank()) put("container", container) }, UpdateCheck.serializer())
     suspend fun connections(): List<ConnectionView> = tool("list_connections", ListSerializer(ConnectionView.serializer()))

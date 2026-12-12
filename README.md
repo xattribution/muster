@@ -40,6 +40,13 @@ Every update backs up first, then prints the command to go back. Clean up remove
 
 **Portainer.** Add it under Settings with an API key. Muster puts each stack under the host it runs on and lists what goes down with each system on its asset page.
 
+**Updates.** The Updates page runs package, container, stack and TrueNAS app updates one at a time in a safe order, with a way back for each where there is one. Each part needs:
+
+- Hosts: set up with this version (Add a host, or the join command) so they take Muster's update requests.
+- Proxmox guests: `VM.Snapshot` on Muster's Proxmox token, for the snapshot taken first.
+- Portainer stacks: an API key from a user who can manage stacks.
+- TrueNAS apps: an API key from a user who can upgrade apps.
+
 To keep your own changes, such as a backup folder on the NAS, put them in `~/muster/compose.override.yaml`. Updates never touch that file.
 
 ## 2. Tailscale

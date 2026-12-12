@@ -23,7 +23,8 @@ import (
 	"time"
 )
 
-const imageSchema = `CREATE TABLE IF NOT EXISTS image_checks (ref TEXT PRIMARY KEY, digest TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL, err TEXT NOT NULL DEFAULT '');`
+const imageSchema = `CREATE TABLE IF NOT EXISTS image_checks (ref TEXT PRIMARY KEY, digest TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL, err TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS image_versions (digest TEXT PRIMARY KEY, version TEXT NOT NULL DEFAULT '');`
 
 const imageCacheLife = 6 * time.Hour
 
@@ -151,6 +152,84 @@ func registryToken(ctx context.Context, challenge, repo string) (string, error) 
 	return firstNonEmpty(t.Token, t.AccessToken), nil
 }
 
+// registryGet fetches a path under a repository, with an anonymous token when
+// the registry asks for one.
+func registryGet(ctx context.Context, r imageRef, path, accept string) (*http.Response, error) {
+	u := "https://" + r.Registry + "/v2/" + r.Repo + path
+	try := func(token string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		return registryClient.Do(req)
+	}
+	resp, err := try("")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
+	resp.Body.Close()
+	token, err := registryToken(ctx, resp.Header.Get("WWW-Authenticate"), r.Repo)
+	if err != nil {
+		return nil, err
+	}
+	return try(token)
+}
+
+// remoteVersion reads the version label of the image a digest names (the
+// linux/amd64 one of a multi-platform image), or "" when it has none.
+func remoteVersion(ctx context.Context, r imageRef, digest string) string {
+	accept := "application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json"
+	var m struct {
+		Manifests []struct {
+			Digest   string `json:"digest"`
+			Platform struct {
+				OS           string `json:"os"`
+				Architecture string `json:"architecture"`
+			} `json:"platform"`
+		} `json:"manifests"`
+		Config struct {
+			Digest string `json:"digest"`
+		} `json:"config"`
+	}
+	get := func(path, accept string, out any) bool {
+		resp, err := registryGet(ctx, r, path, accept)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out) == nil
+	}
+	if !get("/manifests/"+digest, accept, &m) {
+		return ""
+	}
+	if m.Config.Digest == "" {
+		pick := ""
+		for _, x := range m.Manifests {
+			if x.Platform.OS == "linux" && x.Platform.Architecture == "amd64" {
+				pick = x.Digest
+			}
+		}
+		if pick == "" || !get("/manifests/"+pick, accept, &m) || m.Config.Digest == "" {
+			return ""
+		}
+	}
+	var cfg struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"config"`
+	}
+	if !get("/blobs/"+m.Config.Digest, "", &cfg) {
+		return ""
+	}
+	return cfg.Config.Labels["org.opencontainers.image.version"]
+}
+
 // ImageStatus is one container's update state.
 type ImageStatus struct {
 	Asset     string `json:"asset"`
@@ -159,6 +238,9 @@ type ImageStatus struct {
 	Status    string `json:"status"` // available, current or unknown
 	Why       string `json:"why,omitempty"`
 	Checked   string `json:"checked,omitempty"`
+	Current   string `json:"current,omitempty"` // the running image's version label
+	Latest    string `json:"latest,omitempty"`  // the registry's newer image's version label, when it has one
+	Digest    string `json:"digest,omitempty"`  // the registry's digest for the tag
 }
 
 // imageFacts is what the asset keeps: each container's status, by name.
@@ -241,7 +323,7 @@ func (a *App) checkImages(ctx context.Context, force bool, onlyAsset, onlyContai
 				}
 				continue
 			}
-			st := ImageStatus{Asset: as.Name, Container: c.Name, Image: c.Image, Status: "unknown", Checked: ts(now())}
+			st := ImageStatus{Asset: as.Name, Container: c.Name, Image: c.Image, Status: "unknown", Checked: ts(now()), Current: c.Version}
 			ref, ok := parseImage(c.Image)
 			switch {
 			case !ok:
@@ -257,7 +339,9 @@ func (a *App) checkImages(ctx context.Context, force bool, onlyAsset, onlyContai
 				} else {
 					st.Status = "available"
 					st.Why = "the registry has a newer " + ref.Tag
+					st.Latest = a.imageVersion(ctx, ref, d)
 				}
+				st.Digest = d
 			}
 			next[c.Name] = st
 			out = append(out, st)
@@ -278,4 +362,17 @@ func (a *App) checkImages(ctx context.Context, force bool, onlyAsset, onlyContai
 		return out[i].Container < out[j].Container
 	})
 	return out
+}
+
+// imageVersion is remoteVersion, remembered by digest (a digest's labels never change).
+func (a *App) imageVersion(ctx context.Context, r imageRef, digest string) string {
+	var v string
+	if a.st.db.QueryRow(`SELECT version FROM image_versions WHERE digest=?`, digest).Scan(&v) == nil {
+		return v
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	v = remoteVersion(cctx, r, digest)
+	cancel()
+	_, _ = a.st.exec(`INSERT OR REPLACE INTO image_versions(digest, version) VALUES(?,?)`, digest, v)
+	return v
 }

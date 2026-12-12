@@ -313,11 +313,14 @@ func (p Pool) Pct() float64 {
 }
 
 type AppFacts struct {
-	Version  string `json:"version"`
-	State    string `json:"state"`
-	Upgrade  bool   `json:"upgrade_available"`
-	Host     string `json:"host"`
-	CatalogV string `json:"catalog_version"`
+	Version string `json:"version"`
+	// the catalog version (what app.rollback takes) and the newest one, when TrueNAS says
+	AppVersion string `json:"app_version,omitempty"`
+	Latest     string `json:"latest,omitempty"`
+	State      string `json:"state"`
+	Upgrade    bool   `json:"upgrade_available"`
+	Host       string `json:"host"`
+	CatalogV   string `json:"catalog_version"`
 }
 
 func collectTrueNAS(ctx context.Context, a *App, c *Conn) error {
@@ -424,6 +427,8 @@ func collectTrueNAS(ctx context.Context, a *App, c *Conn) error {
 		UpgradeAvailable bool   `json:"upgrade_available"`
 		HumanVersion     string `json:"human_version"`
 		Version          string `json:"version"`
+		LatestVersion    string `json:"latest_version"`
+		LatestAppVersion string `json:"latest_app_version"`
 	}
 	if err := r.call(ctx, "app.query", nil, &apps); err != nil {
 		return err
@@ -444,7 +449,7 @@ func collectTrueNAS(ctx context.Context, a *App, c *Conn) error {
 		if err := a.st.Reconcile(asset, "truenas", aspecs); err != nil {
 			return err
 		}
-		a.st.saveFacts(asset.ID, "truenas", AppFacts{Version: firstNonEmpty(ap.HumanVersion, ap.Version), State: ap.State, Upgrade: ap.UpgradeAvailable, Host: c.Name})
+		a.st.saveFacts(asset.ID, "truenas", AppFacts{Version: firstNonEmpty(ap.HumanVersion, ap.Version), AppVersion: ap.Version, Latest: firstNonEmpty(ap.LatestAppVersion, ap.LatestVersion), State: ap.State, Upgrade: ap.UpgradeAvailable, Host: c.Name})
 	}
 	if err := a.st.Reconcile(nas, "truenas", specs); err != nil {
 		return err

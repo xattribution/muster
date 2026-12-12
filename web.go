@@ -38,6 +38,7 @@ func newApp(cfg Config, st *Store, certs *certSource) *App {
 	a.tmpl = parseTemplates()
 	a.devMux = a.deviceRoutes()
 	a.tether = newTether(a)
+	st.interruptActions()
 	return a
 }
 
@@ -147,6 +148,9 @@ func (a *App) routes() http.Handler {
 	}))
 	mux.HandleFunc("POST /assets/{id}/check-updates", a.requireUser(a.assetCheckUpdates))
 	mux.HandleFunc("POST /updates/check", a.requireUser(a.checkAllUpdates))
+	mux.HandleFunc("GET /updates", a.requireUser(a.updatesPage))
+	mux.HandleFunc("POST /updates/run", a.requireUser(a.updatesRun))
+	mux.HandleFunc("POST /updates/rollback", a.requireUser(a.updatesRollback))
 	mux.HandleFunc("GET /assets/{id}", a.requireUser(a.assetPage))
 	mux.HandleFunc("POST /assets/{id}", a.requireUser(a.assetPost))
 	mux.HandleFunc("POST /findings/{id}/risk", a.requireUser(a.riskPost))
@@ -1283,6 +1287,43 @@ func (a *App) assetCheckUpdates(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	list := a.checkImages(ctx, true, as.Name, r.FormValue("container"))
 	http.Redirect(w, r, fmt.Sprintf("/assets/%d?ok=%s", id, url.QueryEscape(updateSummary(list))), http.StatusSeeOther)
+}
+
+// UpdatesPage is the web's Updates page: the `updates` tool's answer.
+type UpdatesPage struct {
+	Waiting []UpdateItem
+	Can     int
+	Running *struct{ Steps []Action }
+	Recent  []Action
+}
+
+func (a *App) updatesPage(w http.ResponseWriter, r *http.Request) {
+	v := a.updatesView()
+	p := UpdatesPage{Waiting: v["waiting"].([]UpdateItem), Can: v["can"].(int), Recent: v["recent"].([]Action)}
+	if run, ok := v["running"].(map[string]any); ok {
+		p.Running = &struct{ Steps []Action }{Steps: run["steps"].([]Action)}
+	}
+	a.render(w, r, "updates", "updates", p)
+}
+
+func (a *App) updatesRun(w http.ResponseWriter, r *http.Request) {
+	in := Args{"asset": r.FormValue("asset"), "kind": r.FormValue("kind"), "target": r.FormValue("target")}
+	if r.FormValue("all") == "1" {
+		in["all"] = true
+	}
+	if _, err := a.callTool(withSource(r.Context(), "the web"), "update", in, true); err != nil {
+		http.Redirect(w, r, "/updates?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/updates", http.StatusSeeOther)
+}
+
+func (a *App) updatesRollback(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.callTool(withSource(r.Context(), "the web"), "rollback", Args{"action_id": int(parseID(r.FormValue("id")))}, true); err != nil {
+		http.Redirect(w, r, "/updates?err="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/updates?ok="+url.QueryEscape("Rolling back"), http.StatusSeeOther)
 }
 
 func (a *App) checkAllUpdates(w http.ResponseWriter, r *http.Request) {

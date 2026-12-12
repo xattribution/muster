@@ -29,6 +29,7 @@ import (
 // Report is what scripts/muster-report prints.
 type Report struct {
 	V               int    `json:"v"`
+	Actions         int    `json:"actions"` // 1: the script takes Muster's update actions
 	Hostname        string `json:"hostname"`
 	OS              string `json:"os"`
 	KernelRunning   string `json:"kernel_running"`
@@ -92,6 +93,9 @@ type Container struct {
 	// Digests are the registry digests of the image the container runs
 	// (repo@sha256:...), comma-separated; empty for an image built locally
 	Digests string `json:"digests,omitempty"`
+	ImageID string `json:"image_id,omitempty"` // the local image (sha256:...), what a rollback goes back to
+	Version string `json:"version,omitempty"`  // the image's org.opencontainers.image.version label
+	Compose string `json:"compose,omitempty"`  // the Compose project, when Compose started it
 }
 
 type Session struct {
@@ -117,13 +121,15 @@ type Listener struct {
 
 // HostFacts is what the asset page shows for a host.
 type HostFacts struct {
-	OS              string   `json:"os"`
-	KernelRunning   string   `json:"kernel_running"`
-	KernelInstalled string   `json:"kernel_installed"`
-	Uptime          int64    `json:"uptime"`
-	Unattended      bool     `json:"unattended"`
-	Pending         int      `json:"pending"`
-	Security        []string `json:"security"` // name from -> to
+	OS              string    `json:"os"`
+	KernelRunning   string    `json:"kernel_running"`
+	KernelInstalled string    `json:"kernel_installed"`
+	Uptime          int64     `json:"uptime"`
+	Unattended      bool      `json:"unattended"`
+	Pending         int       `json:"pending"`
+	Security        []string  `json:"security"` // name from -> to
+	Packages        []PkgFact `json:"packages,omitempty"`
+	Actions         bool      `json:"actions,omitempty"` // the host's script takes update actions
 
 	Load            []float64   `json:"load"`
 	CPUs            int         `json:"cpus"`
@@ -139,6 +145,14 @@ type HostFacts struct {
 	Logins          []Login     `json:"logins"`
 	Listeners       []Listener  `json:"listeners"`
 	GPU             string      `json:"gpu"`
+}
+
+// PkgFact is one pending package and the versions it goes between.
+type PkgFact struct {
+	Name     string `json:"name"`
+	From     string `json:"from,omitempty"`
+	To       string `json:"to,omitempty"`
+	Security bool   `json:"security,omitempty"`
 }
 
 // CPUPct is the 5-minute load as a share of the CPUs, capped at 100.
@@ -270,7 +284,9 @@ func hostInstall(pub string) string {
 // hostInstallBody makes the restricted muster account: its key may only run
 // the report script, through one sudoers line.
 func hostInstallBody(pub string) string {
-	opts := `command="sudo -n /usr/local/sbin/muster-report",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding`
+	// the forced command hands what Muster asked for to the script as one argument,
+	// and the script runs only the report or one of its fixed update actions
+	opts := `command="sudo -n /usr/local/sbin/muster-report \"$SSH_ORIGINAL_COMMAND\"",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding`
 	return `# what the report needs, on distributions that leave it out (Alpine has neither sudo nor bash)
 if ! command -v sudo >/dev/null || ! command -v bash >/dev/null; then
   if command -v apk >/dev/null; then apk add -q sudo bash
@@ -362,9 +378,10 @@ func (a *App) applyReport(c *Conn, r Report) error {
 	a.st.markSeen(asset.ID)
 
 	var specs []Spec
-	facts := HostFacts{OS: r.OS, KernelRunning: r.KernelRunning, KernelInstalled: r.KernelInstalled, Uptime: r.UptimeS, Unattended: r.Unattended, Pending: len(r.Packages)}
+	facts := HostFacts{OS: r.OS, KernelRunning: r.KernelRunning, KernelInstalled: r.KernelInstalled, Uptime: r.UptimeS, Unattended: r.Unattended, Pending: len(r.Packages), Actions: r.Actions >= 1}
 	other := 0
 	for _, p := range r.Packages {
+		facts.Packages = append(facts.Packages, PkgFact{Name: p.Name, From: p.From, To: p.To, Security: p.Security})
 		if p.Security {
 			specs = append(specs, Spec{Key: "pkg:" + p.Name, Category: "packages", Severity: "high", Title: "Security update: " + p.Name, Detail: strings.TrimSpace(p.From + " → " + p.To)})
 			facts.Security = append(facts.Security, strings.TrimSpace(p.Name+" "+p.From+" → "+p.To))

@@ -1,11 +1,114 @@
 #!/usr/bin/env bash
-# muster-report: prints this host's state as one JSON object for Muster. Read-only.
-# Installed as /usr/local/sbin/muster-report (root-owned). Muster's SSH key can run
-# only this script, through sudo, by a forced command in ~muster/.ssh/authorized_keys.
+# muster-report: prints this host's state as one JSON object for Muster, or runs one
+# of a fixed set of update actions. Installed as /usr/local/sbin/muster-report
+# (root-owned). Muster's SSH key can run only this script, through sudo, by a forced
+# command in ~muster/.ssh/authorized_keys that passes what Muster asked for as $1:
+#   (nothing)                          the report
+#   update packages                    the distribution's package upgrade
+#   update container NAME              pull a Compose container's image and recreate it
+#   rollback container NAME IMAGE_ID   put a Compose container back on an earlier image
+# Anything else is refused. Action results are MUSTER_KEY=value lines.
 set -u
 export LC_ALL=C
 esc() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\t'/ }; printf '%s' "${s//$'\n'/ }"; }
 first=1; sep() { if [ $first -eq 1 ]; then first=0; else printf ','; fi; }
+
+fail() { echo "MUSTER_FAIL=$*"; exit 1; }
+label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1" 2>/dev/null; }
+
+update_packages() {
+  if command -v apt-get >/dev/null; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q >/tmp/muster-apt.log 2>&1 || { tail -n 5 /tmp/muster-apt.log; fail "apt-get update failed"; }
+    # Proxmox wants a full upgrade; elsewhere new packages may come in but none go out
+    if [ -d /etc/pve ]; then set -- dist-upgrade; else set -- upgrade --with-new-pkgs; fi
+    rem=$(apt-get -s "$@" 2>/dev/null | awk '/^Remv /{print $2}' | paste -sd ' ' -)
+    [ -n "$rem" ] && fail "the upgrade would remove $rem; do this one by hand"
+    apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" >/tmp/muster-apt.log 2>&1
+    rc=$?
+    tail -n 15 /tmp/muster-apt.log
+  elif command -v dnf >/dev/null; then dnf -y -q upgrade 2>&1 | tail -n 15; rc=${PIPESTATUS[0]}
+  elif command -v yum >/dev/null; then yum -y -q update 2>&1 | tail -n 15; rc=${PIPESTATUS[0]}
+  elif command -v zypper >/dev/null; then zypper -n -q update 2>&1 | tail -n 15; rc=${PIPESTATUS[0]}
+  elif command -v apk >/dev/null; then { apk update -q && apk upgrade -q; } 2>&1 | tail -n 15; rc=${PIPESTATUS[0]}
+  elif command -v pacman >/dev/null; then pacman -Syu --noconfirm 2>&1 | tail -n 15; rc=${PIPESTATUS[0]}
+  else fail "no package manager Muster knows"; fi
+  [ "$rc" -eq 0 ] || fail "the package manager exited with $rc"
+  reboot=no; [ -f /var/run/reboot-required ] && reboot=yes
+  echo "MUSTER_REBOOT=$reboot"
+  echo "MUSTER_STATE=ok"
+}
+
+# compose_up NAME: recreates a Compose container from its project's own files
+compose_up() {
+  local proj dir files svc f
+  proj=$(label "$1" com.docker.compose.project); dir=$(label "$1" com.docker.compose.project.working_dir)
+  files=$(label "$1" com.docker.compose.project.config_files); svc=$(label "$1" com.docker.compose.service)
+  [ -n "$proj" ] && [ -n "$svc" ] || fail "$1 wasn't started by Docker Compose, so Muster can't recreate it"
+  local args=(-p "$proj")
+  IFS=',' read -ra fl <<<"$files"
+  for f in "${fl[@]}"; do [ -n "$f" ] && args+=(-f "$f"); done
+  cd "${dir:-/}" 2>/dev/null || cd /
+  if docker compose version >/dev/null 2>&1; then docker compose "${args[@]}" up -d --no-deps "$svc" >/tmp/muster-compose.log 2>&1
+  else docker-compose "${args[@]}" up -d --no-deps "$svc" >/tmp/muster-compose.log 2>&1; fi
+  local rc=$?
+  [ $rc -eq 0 ] || { tail -n 8 /tmp/muster-compose.log; fail "docker compose up failed"; }
+}
+
+# wait_up NAME: running for 10 seconds, and healthy if it has a health check (up to 3 minutes)
+wait_up() {
+  local st ok=0
+  for _ in $(seq 1 90); do
+    st=$(docker inspect -f '{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}' "$1" 2>/dev/null)
+    case "$st" in
+      "running healthy"|running) ok=$((ok + 1)); [ $ok -ge 5 ] && { echo "MUSTER_STATE=running"; return 0; } ;;
+      "running starting") ok=0 ;;
+      *unhealthy) echo "MUSTER_STATE=unhealthy"; return 1 ;;
+      exited*|dead*) docker logs --tail 8 "$1" 2>&1; echo "MUSTER_STATE=${st%% *}"; return 1 ;;
+      *) ok=0 ;;
+    esac
+    sleep 2
+  done
+  echo "MUSTER_STATE=${st:-missing}"; return 1
+}
+
+valid_name() { case "$1" in ""|-*|*[!A-Za-z0-9_.-]*) fail "not a container name: $1" ;; esac; }
+
+update_container() {
+  valid_name "$1"
+  docker inspect "$1" >/dev/null 2>&1 || fail "no container named $1"
+  local img old new
+  img=$(docker inspect -f '{{.Config.Image}}' "$1"); old=$(docker inspect -f '{{.Image}}' "$1")
+  [ -n "$(label "$1" com.docker.compose.project)" ] || fail "$1 wasn't started by Docker Compose, so Muster can't recreate it"
+  echo "MUSTER_IMAGE=$img"
+  echo "MUSTER_OLD=$old"
+  docker pull -q "$img" >/tmp/muster-pull.log 2>&1 || { tail -n 3 /tmp/muster-pull.log; fail "couldn't pull $img"; }
+  new=$(docker image inspect -f '{{.Id}}' "$img")
+  echo "MUSTER_NEW=$new"
+  if [ "$new" = "$old" ]; then echo "MUSTER_STATE=current"; return 0; fi
+  compose_up "$1"
+  wait_up "$1" || exit 1
+}
+
+rollback_container() {
+  valid_name "$1"
+  case "$2" in sha256:*) ;; *) fail "not an image id: $2" ;; esac
+  case "${2#sha256:}" in *[!0-9a-f]*|"") fail "not an image id: $2" ;; esac
+  docker inspect "$1" >/dev/null 2>&1 || fail "no container named $1"
+  local img; img=$(docker inspect -f '{{.Config.Image}}' "$1")
+  docker image inspect "$2" >/dev/null 2>&1 || fail "the earlier image is no longer on this host"
+  docker tag "$2" "$img" || fail "couldn't tag the earlier image as $img"
+  compose_up "$1"
+  wait_up "$1" || exit 1
+}
+
+case "${1:-}" in
+  ""|muster-report) ;;
+  "update packages") update_packages; exit 0 ;;
+  "update container "*) update_container "${1#update container }"; exit 0 ;;
+  "rollback container "*) r=${1#rollback container }; rollback_container "${r%% *}" "${r#* }"; exit 0 ;;
+  *) echo "muster-report: not something Muster may ask for" >&2; exit 2 ;;
+esac
 
 . /etc/os-release 2>/dev/null || true
 running=$(uname -r)
@@ -19,7 +122,7 @@ unattended=false
 if [ -f /etc/apt/apt.conf.d/20auto-upgrades ] && grep -q 'Unattended-Upgrade "1"' /etc/apt/apt.conf.d/20auto-upgrades 2>/dev/null; then unattended=true; fi
 if command -v systemctl >/dev/null && systemctl is-enabled dnf-automatic.timer dnf-automatic-install.timer dnf5-automatic.timer 2>/dev/null | grep -q '^enabled'; then unattended=true; fi
 
-printf '{"v":1,"hostname":"%s","os":"%s","kernel_running":"%s","kernel_installed":"%s","reboot_required":%s,"lists_mtime":%s,"unattended":%s,"uptime_s":%s' \
+printf '{"v":1,"actions":1,"hostname":"%s","os":"%s","kernel_running":"%s","kernel_installed":"%s","reboot_required":%s,"lists_mtime":%s,"unattended":%s,"uptime_s":%s' \
   "$(esc "$(hostname)")" "$(esc "${PRETTY_NAME:-unknown}")" "$(esc "$running")" "$(esc "$installed")" "$reboot" "${lists:-0}" "$unattended" "$(cut -d. -f1 /proc/uptime)"
 
 # pending packages: "Inst name [old] (new origin:release [arch])"
@@ -109,8 +212,11 @@ printf ',"containers":['
 first=1
 if command -v docker >/dev/null; then
   docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{.ID}}' 2>/dev/null | while IFS=$'\t' read -r n img state status ports id; do
-    digests=$(docker image inspect --format '{{join .RepoDigests ","}}' "$(docker inspect --format '{{.Image}}' "$id" 2>/dev/null)" 2>/dev/null)
-    sep; printf '{"name":"%s","image":"%s","state":"%s","status":"%s","ports":"%s","digests":"%s"}' "$(esc "$n")" "$(esc "$img")" "$(esc "$state")" "$(esc "$status")" "$(esc "$ports")" "$(esc "$digests")"
+    iid=$(docker inspect --format '{{.Image}}' "$id" 2>/dev/null)
+    digests=$(docker image inspect --format '{{join .RepoDigests ","}}' "$iid" 2>/dev/null)
+    ver=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$iid" 2>/dev/null)
+    proj=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$id" 2>/dev/null)
+    sep; printf '{"name":"%s","image":"%s","state":"%s","status":"%s","ports":"%s","digests":"%s","image_id":"%s","version":"%s","compose":"%s"}' "$(esc "$n")" "$(esc "$img")" "$(esc "$state")" "$(esc "$status")" "$(esc "$ports")" "$(esc "$digests")" "$(esc "$iid")" "$(esc "$ver")" "$(esc "$proj")"
   done
 fi
 printf ']'

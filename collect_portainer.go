@@ -22,6 +22,8 @@ import (
 type StackFacts struct {
 	Host       string      `json:"host"`
 	Endpoint   string      `json:"endpoint"`
+	EndpointID int         `json:"endpoint_id,omitempty"`
+	Project    string      `json:"project,omitempty"` // the Compose project (the asset may be named "<project> stack")
 	Portainer  string      `json:"portainer"`
 	Managed    bool        `json:"managed"` // a Portainer stack, not just a compose project it can see
 	Containers []Container `json:"containers"`
@@ -140,17 +142,21 @@ func collectPortainer(ctx context.Context, a *App, c *Conn) error {
 				managed[strings.ToLower(s.Name)] = true
 			}
 		}
-		// registry digests of each image, for update checks
-		digests := map[string]string{}
+		// registry digests and version label of each image, for update checks
+		digests, versions := map[string]string{}, map[string]string{}
 		for _, ct := range cs {
 			if _, ok := digests[ct.ImageID]; ok || ct.ImageID == "" {
 				continue
 			}
 			var img struct {
 				RepoDigests []string `json:"RepoDigests"`
+				Config      struct {
+					Labels map[string]string `json:"Labels"`
+				} `json:"Config"`
 			}
 			_ = portainerGet(ctx, hc, c, fmt.Sprintf("/endpoints/%d/docker/images/%s/json", ep.ID, url.PathEscape(ct.ImageID)), &img)
 			digests[ct.ImageID] = strings.Join(img.RepoDigests, ",")
+			versions[ct.ImageID] = img.Config.Labels["org.opencontainers.image.version"]
 		}
 		groups := map[string][]Container{}
 		for _, ct := range cs {
@@ -158,7 +164,7 @@ func collectPortainer(ctx context.Context, a *App, c *Conn) error {
 			if proj == "" || strings.HasPrefix(proj, "ix-") {
 				continue
 			}
-			groups[proj] = append(groups[proj], Container{Name: strings.TrimPrefix(firstOf(ct.Names), "/"), Image: ct.Image, State: ct.State, Status: ct.Status, Ports: portList(ct), Digests: digests[ct.ImageID]})
+			groups[proj] = append(groups[proj], Container{Name: strings.TrimPrefix(firstOf(ct.Names), "/"), Image: ct.Image, State: ct.State, Status: ct.Status, Ports: portList(ct), Digests: digests[ct.ImageID], ImageID: ct.ImageID, Version: versions[ct.ImageID], Compose: proj})
 		}
 		names := make([]string, 0, len(groups))
 		for n := range groups {
@@ -198,7 +204,7 @@ func collectPortainer(ctx context.Context, a *App, c *Conn) error {
 			if err := a.st.Reconcile(as, "portainer", specs); err != nil {
 				return err
 			}
-			a.st.saveFacts(as.ID, "portainer", StackFacts{Host: host, Endpoint: ep.Name, Portainer: c.Name, Managed: managed[strings.ToLower(proj)], Containers: list})
+			a.st.saveFacts(as.ID, "portainer", StackFacts{Host: host, Endpoint: ep.Name, EndpointID: ep.ID, Project: proj, Portainer: c.Name, Managed: managed[strings.ToLower(proj)], Containers: list})
 			a.st.setEdges(as.Name, "portainer:"+c.Name, []Edge{{On: self, Why: "managed by", Detail: "Portainer environment " + ep.Name}})
 			facts.Stacks++
 		}

@@ -149,7 +149,7 @@ fun AssetDetailPane(name: String, showBack: Boolean, onBack: () -> Unit, onChang
                         containers.forEachIndexed { i, c ->
                             val img = d.images[c.name]
                             SectionRow(first = i == 0, onClick = { container = c }) {
-                                TwoLine(c.name, listOf(c.image, c.status.substringBefore(" (").ifBlank { c.state }).filter { it.isNotBlank() }.joinToString(", "))
+                                TwoLine(c.name, listOf(c.image, c.version, c.status.substringBefore(" (").ifBlank { c.state }).filter { it.isNotBlank() }.joinToString(", "))
                                 when {
                                     checking == c.name -> Tag("Checking", Urgency.OPEN)
                                     img?.status == "available" -> Tag("Update available", Urgency.SOON)
@@ -345,11 +345,11 @@ private fun ContainerSheet(c: io.github.xattribution.muster.core.Container, img:
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), shape = SheetShape, containerColor = tokens.pane) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(c.name, style = MaterialTheme.typography.headlineSmall)
-            Mono(c.image)
+            Mono(listOf(c.image, c.version).filter { it.isNotBlank() }.joinToString("  "))
             Text(c.status.ifBlank { c.state }, style = MaterialTheme.typography.bodyMedium, color = tokens.ink2)
             if (c.ports.isNotBlank()) Text(c.ports, style = MaterialTheme.typography.bodySmall, color = tokens.ink3)
             val line = when (img?.status) {
-                "available" -> "A newer image is in the registry" to tokens.soon
+                "available" -> (if (img.latest.isNotBlank()) "Version ${img.latest} is in the registry" else "A newer image is in the registry") to tokens.soon
                 "current" -> "The image is current" to tokens.ink2
                 "unknown" -> "Couldn't check: ${img.why}" to tokens.ink3
                 else -> "Not checked yet" to tokens.ink3

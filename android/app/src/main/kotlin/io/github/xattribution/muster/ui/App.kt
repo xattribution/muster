@@ -8,6 +8,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import io.github.xattribution.muster.ui.theme.tokens
 
 enum class Dest(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Outlined.Dashboard),
+    UPDATES("Updates", Icons.Outlined.SystemUpdateAlt),
     GLANCE("Glance", Icons.Outlined.Speed),
     ASSETS("Assets", Icons.Outlined.Dns),
     REVIEW("Review", Icons.Outlined.FactCheck),
@@ -105,6 +107,7 @@ fun MusterUi(pairLink: String?, onLinkUsed: () -> Unit) {
             saved.SaveableStateProvider(dest.name) {
             when (dest) {
                 Dest.HOME -> HomeScreen(onAsset = toAsset, onGo = { dest = it })
+                Dest.UPDATES -> io.github.xattribution.muster.ui.updates.UpdatesScreen()
                 Dest.GLANCE -> GlanceScreen(onAsset = toAsset)
                 Dest.ASSETS -> AssetsScreen(open = openAsset, onOpened = { openAsset = null })
                 Dest.REVIEW -> ReviewScreen()
