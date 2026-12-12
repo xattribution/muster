@@ -70,10 +70,10 @@ type dockerContainer struct {
 	Names   []string          `json:"Names"`
 	Image   string            `json:"Image"`
 	ImageID string            `json:"ImageID"`
-	State  string            `json:"State"`
-	Status string            `json:"Status"`
-	Labels map[string]string `json:"Labels"`
-	Ports  []struct {
+	State   string            `json:"State"`
+	Status  string            `json:"Status"`
+	Labels  map[string]string `json:"Labels"`
+	Ports   []struct {
 		PublicPort  int    `json:"PublicPort"`
 		PrivatePort int    `json:"PrivatePort"`
 		Type        string `json:"Type"`

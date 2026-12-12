@@ -24,6 +24,7 @@ Muster installs into `~/muster`. Every command is one line:
 | Clean up | `... \| sudo bash -s -- cleanup` |
 | Back up | `... \| sudo bash -s -- backup` |
 | Restore or move | `... \| sudo bash -s -- restore <file>.tar.gz` |
+| Use your own relay | `... \| sudo bash -s -- relay <ticket>` (`relay off` goes back to the public relays) |
 | Status | `... \| sudo bash -s -- status` |
 | Uninstall | `... \| sudo bash -s -- uninstall` |
 

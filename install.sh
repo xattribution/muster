@@ -2,7 +2,7 @@
 # Muster installer for any Docker host.
 #   curl -fsSL https://raw.githubusercontent.com/xattribution/muster/main/install.sh | sudo bash -s -- install
 # Commands: install | update [version] | up | down | cleanup | backup | restore <file> |
-#           status | logs | uninstall
+#           relay <ticket|off> | status | logs | uninstall
 set -euo pipefail
 
 REPO_RAW="${MUSTER_REPO_RAW:-https://raw.githubusercontent.com/xattribution/muster/main}"
@@ -174,6 +174,21 @@ EOF
     compose logs --tail 200 -f
     ;;
 
+  relay)
+    # a private tethersys relay for Reach from anywhere: the ticket tethersysd's installer prints
+    need_root; need_install
+    t="${2:-}"
+    case "$t" in
+      off) set_env MUSTER_TETHER_SERVER "" ;;
+      tethersys*) set_env MUSTER_TETHER_SERVER "$t" ;;
+      *) echo "Usage: relay <server ticket from tethersysd> | relay off"; exit 1 ;;
+    esac
+    compose up -d
+    if wait_healthy; then
+      [ "$t" = off ] && echo "Reach from anywhere uses the public relays again." || echo "Reach from anywhere uses your relay first now. Phones switch to it the next time the app starts."
+    else echo "Muster started but isn't answering. See: docker logs muster"; exit 1; fi
+    ;;
+
   uninstall)
     need_root; need_install
     compose down || true
@@ -182,6 +197,6 @@ EOF
     ;;
 
   *)
-    sed -n '2,5p' "$0" 2>/dev/null || echo "Commands: install | update [version] | up | down | cleanup | backup | restore <file> | status | logs | uninstall"
+    sed -n '2,5p' "$0" 2>/dev/null || echo "Commands: install | update [version] | up | down | cleanup | backup | restore <file> | relay <ticket|off> | status | logs | uninstall"
     ;;
 esac

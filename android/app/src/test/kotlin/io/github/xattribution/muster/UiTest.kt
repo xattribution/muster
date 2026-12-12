@@ -117,14 +117,13 @@ class UiTest {
     /** A change or a refresh keeps the page where it was; it doesn't jump back to the top. */
     @Test
     fun keepsPlace() {
-        pairAt(UNFOLDED, "place")
+        pairAt(COVER, "place")
         waitFor("Open findings")
         tab("Assets")
         waitFor("tinbadger-vps")
         compose.onNodeWithText("ubuntu-us-central").performClick()
         waitFor("Findings")
-        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).fetchSemanticsNodes().size.let { println("scrollables=$it") }
-        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[1].performScrollToNode(androidx.compose.ui.test.hasText("Counted in posture"))
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).let { it[it.fetchSemanticsNodes().size - 1] }.performScrollToNode(androidx.compose.ui.test.hasText("Counted in posture"))
         compose.waitForIdle()
         val before = compose.onNodeWithText("Counted in posture").fetchSemanticsNode().boundsInRoot.top
         // a real change: the tier to Core and back (an asset the other tests don't look at), each one a tool call and a refresh
@@ -142,6 +141,25 @@ class UiTest {
         waitFor("Counted in posture")
         val back = compose.onNodeWithText("Counted in posture").fetchSemanticsNode().boundsInRoot.top
         assertTrue("after a tab switch, moved from $before to $back", kotlin.math.abs(before - back) < 4f)
+    }
+
+    /** On a screen short enough to scroll Settings, checking for an update keeps the page where it was. */
+    @Test
+    fun settingsKeepsPlace() {
+        pairAt("w412dp-h560dp-port-night-xxhdpi", "short")
+        waitFor("Open findings")
+        tab("Settings")
+        waitFor("This phone")
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[0].performScrollToNode(androidx.compose.ui.test.hasText("Remove this phone"))
+        compose.waitForIdle()
+        val s1 = compose.onNodeWithText("Remove this phone").fetchSemanticsNode().boundsInRoot.top
+        val title1 = compose.onAllNodesWithText("Connections").fetchSemanticsNodes().size
+        compose.onNodeWithText("Check").performClick()
+        Thread.sleep(2000)
+        compose.waitForIdle()
+        shot("short-settings")
+        val s2 = compose.onNodeWithText("Remove this phone").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Settings moved from $s1 to $s2 (title nodes $title1)", kotlin.math.abs(s1 - s2) < 60f)
     }
 
     @Test

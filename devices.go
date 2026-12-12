@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -180,7 +181,18 @@ func (a *App) serverInfo(deviceID, deviceName string, r *http.Request) map[strin
 		"version":     version,
 		"ttl":         int(devSessionTTL.Seconds()),
 		"tether":      a.tether.running(),
+		// the private relay's ticket, so the phone uses the same relay as the bridge;
+		// it carries the relay's access token, and only paired phones get it, inside the channel
+		"tether_server": a.tetherServer(),
 	}
+}
+
+// tetherServer is the private relay's ticket while the bridge runs, else "".
+func (a *App) tetherServer() string {
+	if a.tether.running() == "" {
+		return ""
+	}
+	return strings.TrimSpace(os.Getenv("MUSTER_TETHER_SERVER"))
 }
 
 // ---- pairing, from the web UI ----

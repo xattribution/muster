@@ -11,7 +11,8 @@ import io.github.xattribution.muster.data.Updater
 /** The app's long-lived pieces, made once per process. */
 class AppGraph(val app: Application, keyWrapper: (String) -> KeyWrapper) {
     val device = DeviceStore(app, keyWrapper("muster-device-key"))
-    val tether = Tether(app.filesDir.resolve("tether"), { device.current?.info?.deviceName?.ifBlank { null } ?: Build.MODEL })
+    val tether = Tether(app.filesDir.resolve("tether"), { device.current?.info?.deviceName?.ifBlank { null } ?: Build.MODEL },
+        server = { device.current?.info?.tetherServer })
     val connection = Connection(app, device, tether)
     val updater = Updater(app, connection)
     /** The last answer each screen loaded, so a screen comes back (a tab switch, a fold) with its data and its place. */

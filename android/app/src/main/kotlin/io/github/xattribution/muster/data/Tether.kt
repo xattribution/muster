@@ -26,7 +26,13 @@ import kotlin.coroutines.cancellation.CancellationException
  * relay that sees ciphertext when it can't. Without the native library (a phone
  * with an ABI the APK doesn't carry) it simply isn't used.
  */
-class Tether(private val dir: File, private val name: () -> String, private val profile: FfiProfile = FfiProfile.PUBLIC) {
+class Tether(
+    private val dir: File,
+    private val name: () -> String,
+    private val profile: FfiProfile = FfiProfile.PUBLIC,
+    /** The private relay's ticket from Muster, if it uses one; read when the node starts. */
+    private val server: () -> String? = { null },
+) {
     private val lock = Mutex()
     @Volatile private var node: TethersysNode? = null
     @Volatile private var broken = false
@@ -61,7 +67,10 @@ class Tether(private val dir: File, private val name: () -> String, private val 
             node ?: try {
                 dir.mkdirs()
                 // a start that hangs must not hold every later call behind this lock
-                withTimeoutOrNull(START_LIMIT) { TethersysNode.start(FfiConfig(name(), dir.path, profile, null, null, false, null), listener) }
+                // with Muster's private relay: that relay first, the public ones as a fallback
+                val ticket = server()?.takeIf { it.isNotBlank() && profile == FfiProfile.PUBLIC }
+                val p = if (ticket != null) FfiProfile.HYBRID else profile
+                withTimeoutOrNull(START_LIMIT) { TethersysNode.start(FfiConfig(name(), dir.path, p, ticket, null, false, null), listener) }
                     ?.also { node = it }
                     ?: null.also { Log.w(TAG, "tethersys took too long to start; trying again next time") }
             } catch (e: Throwable) {

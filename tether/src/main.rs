@@ -16,7 +16,7 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tethersys::{Config, Discovery, LinkKind, Node, NodeId, Profile};
+use tethersys::{Config, Discovery, LinkKind, Node, NodeId, Profile, ServerTicket};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     sync::Mutex,
@@ -64,11 +64,17 @@ fn args() -> Result<Args> {
     Ok(a)
 }
 
-/// Public: relays, DNS, DHT and LAN discovery. `--local` is for tests on one machine:
-/// no relays and no discovery, the invite carries the addresses.
-fn config(name: &str, a: &Args) -> Config {
+/// Public: relays, DNS, DHT and LAN discovery. With MUSTER_TETHER_SERVER (a
+/// tethersysd server ticket) the bridge uses that server's private relay first and
+/// the public ones as a fallback. The ticket carries the relay's access token, so it
+/// comes in the environment, never on the command line. `--local` is for tests on
+/// one machine: no relays and no discovery, the invite carries the addresses.
+fn config(name: &str, a: &Args) -> Result<Config> {
+    let ticket = std::env::var("MUSTER_TETHER_SERVER").unwrap_or_default();
     let profile = if a.local {
         Profile::Local
+    } else if !ticket.trim().is_empty() {
+        Profile::Hybrid(ServerTicket::decode(ticket.trim()).context("MUSTER_TETHER_SERVER isn't a tethersys server ticket")?)
     } else {
         Profile::Public
     };
@@ -81,7 +87,7 @@ fn config(name: &str, a: &Args) -> Config {
         };
     }
     cfg.port = a.port;
-    cfg
+    Ok(cfg)
 }
 
 #[tokio::main]
@@ -146,7 +152,7 @@ async fn serve(a: Args) -> Result<()> {
     let target = a
         .target
         .ok_or_else(|| anyhow!("--target is required\n{USAGE}"))?;
-    let node = Node::builder(config("Muster", &a))
+    let node = Node::builder(config("Muster", &a)?)
         .serve_tcp(target)
         .spawn()
         .await?;
@@ -230,7 +236,7 @@ struct ConnectIn {
 
 async fn connect(a: Args) -> Result<()> {
     let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "computer".into());
-    let node = Node::spawn(config(&host, &a)).await?;
+    let node = Node::spawn(config(&host, &a)?).await?;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let first = lines
         .next_line()

@@ -56,6 +56,8 @@ data class ServerInfo(
     val ttl: Int = 3600,
     /** The tethersys id of Muster's bridge while "Reach from anywhere" is on, else empty. */
     val tether: String = "",
+    /** A private tethersys relay's ticket when Muster uses one, else empty. Carries the relay's access token. */
+    @SerialName("tether_server") val tetherServer: String = "",
 )
 
 @Serializable

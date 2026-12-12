@@ -15,6 +15,7 @@ services:
       TZ: ${TZ:-UTC}
       MUSTER_ADDR: ":${PORT:-39417}"          # web UI and the phone channel; keep it on your LAN
       MUSTER_TETHER_PORT: ${MUSTER_TETHER_PORT:-39418}   # UDP, for Reach from anywhere
+      MUSTER_TETHER_SERVER: ${MUSTER_TETHER_SERVER:-}    # a private tethersys relay's ticket (install.sh relay <ticket>); empty uses the public relays
       MUSTER_LAN_URL: ${MUSTER_LAN_URL:-}   # how phones and new hosts reach Muster; install.sh fills it in
     volumes:
       - ./state:/state                # database, keys, certificate, collector key, Tailscale and bridge identities
